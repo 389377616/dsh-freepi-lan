@@ -27,19 +27,31 @@ This plugin runs a small local reverse proxy (default `0.0.0.0:8788`) that rewri
 Make sure dsh and `dsh-free-pi-official` are installed, and that you have **started `dsh web` at least once**
 so it creates `~/.dsh/profiles/web`.
 
-```bash
-# Linux / macOS / Android
-./install.sh
-
-# Windows
-install.cmd
-```
-
-Or directly:
+### One command
 
 ```bash
-node install.mjs
+git clone https://github.com/USER/dsh-freepi-lan.git
+cd dsh-freepi-lan && node install.mjs
 ```
+
+On Windows double-click `install.cmd`; on Linux / macOS / Android run `./install.sh`. Same result.
+
+No git? Grab the tarball:
+
+```bash
+curl -L https://github.com/USER/dsh-freepi-lan/archive/refs/heads/main.tar.gz | tar xz
+cd dsh-freepi-lan-main && node install.mjs
+```
+
+### Manual
+
+Drop the directory anywhere and run:
+
+```bash
+node install.mjs --dir ~/.dsh/profiles/web
+```
+
+Restart the engine afterwards.
 
 Options:
 

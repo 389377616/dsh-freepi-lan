@@ -25,19 +25,31 @@ frame-ancestors http://127.0.0.1:* http://localhost:* dsh-app:
 先确认已经装好 dsh 和 `dsh-free-pi-official`，并且**至少运行过一次** `dsh web`
 （要它生成 `~/.dsh/profiles/web`）。
 
-```bash
-# Linux / macOS / Android
-./install.sh
-
-# Windows
-install.cmd
-```
-
-或者直接：
+### 一条命令装（推荐）
 
 ```bash
-node install.mjs
+git clone https://github.com/USER/dsh-freepi-lan.git
+cd dsh-freepi-lan && node install.mjs
 ```
+
+Windows 双击 `install.cmd`，Linux / macOS / Android 用 `./install.sh`，效果一样。
+
+不用 git 也行，直接下压缩包：
+
+```bash
+curl -L https://github.com/USER/dsh-freepi-lan/archive/refs/heads/main.tar.gz | tar xz
+cd dsh-freepi-lan-main && node install.mjs
+```
+
+### 手动装
+
+把整个目录放到任意位置，然后：
+
+```bash
+node install.mjs --dir ~/.dsh/profiles/web
+```
+
+装完**重启引擎**。
 
 常用参数：
 
