@@ -1,0 +1,154 @@
+// dsh-freepi-lan：让 FreePi 横幅在「用局域网 IP 打开 dsh」时也能用。
+//
+// 三件事：
+//  1. 自带反向代理（默认 0.0.0.0:8788），把上游 CSP 的 frame-ancestors 放宽，
+//     否则 api.freepi.ai 拒绝被局域网地址的页面嵌入，横幅直接报「拒绝连接」。
+//  2. 改写 /freepi/pairing 返回的 gateway，指到「当前访问用的主机 + 反代端口」，
+//     这样手机走 127.0.0.1、电脑走局域网 IP，各自都能拿到能用的地址。
+//  3. 拉起后台守护进程（guard.mjs），它负责反代看门狗和 profile 配置守卫。
+//
+// 全平台通用：不依赖 bash、setsid、/proc、符号链接权限。
+import { appendFileSync, openSync, readFileSync, writeFileSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+import { IS_WIN, PAIRING_LOG, PIDFILE, PROXY_LOG } from './paths.mjs'
+import { pidMatches } from './proc.mjs'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const GUARD = join(HERE, 'guard.mjs')
+const PATCHED = Symbol.for('dsh-freepi-lan.patched')
+const MODE_FILE = IS_WIN ? undefined : { mode: 0o600 }
+
+/**
+ * 守护进程是否已经在跑。
+ *
+ * 不能只看 pid 存活：pid 会被系统复用，旧守护退出后这个号可能被别的程序占走。
+ * 所以要比对命令行里有没有 guard.mjs。命令行读不到时（受限环境）退化成只看存活，
+ * 宁可多起一个（新起的会因端口占用自行退出），也不让反代缺失。
+ */
+function guardAlive() {
+  try {
+    const pid = Number(readFileSync(PIDFILE, 'utf8').trim())
+    return pidMatches(pid, 'guard.mjs')
+  } catch {
+    return false
+  }
+}
+
+/** 拉守护进程：detached 脱离引擎进程组，引擎重启不影响它继续守着端口。 */
+function startGuard(port, logPath) {
+  if (guardAlive()) return
+
+  let fd = 'ignore'
+  try { fd = openSync(logPath, 'a') } catch { /* 无日志也能跑 */ }
+
+  const env = {
+    ...process.env,
+    FREEPI_PROXY_HOST: process.env.FREEPI_PROXY_HOST || '0.0.0.0',
+    FREEPI_PROXY_PORT: String(port),
+  }
+
+  const child = spawn(process.execPath, [GUARD], {
+    detached: true,
+    windowsHide: true, // Windows：不要弹控制台黑窗
+    stdio: ['ignore', fd, fd],
+    env,
+  })
+  child.on('error', () => { /* 起不来也不该拖垮引擎 */ })
+  child.unref()
+  try { writeFileSync(PIDFILE, String(child.pid), MODE_FILE) } catch { /* 记不下就下次重拉 */ }
+}
+
+/** 从 origin / referer / host 三个头里收集候选主机名，真实访问地址优先。 */
+function candidateHosts(request) {
+  const list = []
+  const push = (raw) => {
+    if (typeof raw !== 'string' || raw === '' || raw === 'null') return
+    try {
+      const host = new URL(raw).hostname
+      if (host !== '' && !list.includes(host)) list.push(host)
+    } catch { /* 不是合法 URL，换下一个 */ }
+  }
+  push(request?.headers?.get?.('origin'))
+  push(request?.headers?.get?.('referer'))
+  push(`http://${request?.headers?.get?.('host') ?? ''}`)
+  return list
+}
+
+function isLoopback(host) {
+  if (typeof host !== 'string') return false
+  return host === 'localhost' || host === '::1' || /^127\./.test(host)
+}
+
+/** 记一行配对请求的头部摘要，方便下次直接看出地址是从哪来的。 */
+function logPairing(line) {
+  try { appendFileSync(PAIRING_LOG, `${new Date().toISOString()} ${line}\n`) } catch { /* 日志失败不影响功能 */ }
+}
+
+/** 包装 /freepi/pairing：gateway 用「当前访问主机 + 反代端口」，其余字段原样保留。 */
+export function patchPairing(webServer, port) {
+  const table = webServer?.exact
+  const route = table?.get?.('/freepi/pairing')
+  if (route === undefined || typeof route.resource !== 'function') return false
+  if (route.resource[PATCHED] === true) return true
+
+  const original = route.resource
+  const wrapped = async (request, peer) => {
+    let response
+    try {
+      response = await original(request, peer)
+    } catch {
+      return new Response(null, { status: 502, headers: { 'cache-control': 'no-store' } })
+    }
+    if (!(response instanceof Response) || !response.ok) return response
+    const hosts = candidateHosts(request)
+    // 优先用真实局域网地址（电脑侧）；只剩回环就用回环（本机用回环地址打开时），
+    // 这样两端各自拿到「自己访问页面时用的那个主机名」，不用二选一。
+    const host = hosts.find((item) => !isLoopback(item)) ?? hosts[0]
+    logPairing(`hosts=[${hosts.join(',')}] -> ${host ?? '(keep configured gateway)'}`)
+    if (host === undefined) return response
+    let body
+    try {
+      body = await response.json()
+    } catch {
+      return response
+    }
+    const patchedBody = JSON.stringify({ ...body, gateway: `http://${host}:${port}` })
+    const headers = new Headers(response.headers)
+    headers.delete('content-length')
+    return new Response(patchedBody, { status: response.status, headers })
+  }
+  wrapped[PATCHED] = true
+  route.resource = wrapped
+  return true
+}
+
+export const name = 'freepi-lan'
+export const inject = ['webServer']
+
+export function apply(ctx, config = {}) {
+  const port = Number(config.port ?? 8788)
+  const logPath = String(config.log ?? PROXY_LOG)
+
+  try {
+    startGuard(port, logPath)
+  } catch { /* 反代起不来也不该拖垮引擎 */ }
+
+  ctx.inject(['webServer'], (web) => {
+    try {
+      // FreePi 插件在它自己的 apply 里注册路由，先后顺序不保证，所以轮询到它出现为止。
+      const timer = setInterval(() => {
+        try {
+          if (patchPairing(web.webServer, port)) clearInterval(timer)
+        } catch { /* 结构不符就继续等 */ }
+      }, 200)
+      const giveUp = setTimeout(() => clearInterval(timer), 60_000)
+      web.effect(() => () => {
+        clearInterval(timer)
+        clearTimeout(giveUp)
+      })
+    } catch { /* 拿不到 webServer 就只保留反代，横幅仍走配置里的固定地址 */ }
+  })
+}

@@ -1,0 +1,4 @@
+# 让 FreePi 横幅在「局域网 IP 打开 dsh」时可用：自带反代 + 动态配对网关。
+- insert:
+    - id: freepi-lan
+      name: dsh-freepi-lan

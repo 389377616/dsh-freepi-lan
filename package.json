@@ -1,0 +1,40 @@
+{
+  "name": "dsh-freepi-lan",
+  "version": "0.2.0",
+  "private": true,
+  "description": "让 FreePi 横幅在局域网地址下也能显示，并跨设备同步登录与额度角标。全平台通用。",
+  "type": "module",
+  "main": "index.js",
+  "files": [
+    "index.js",
+    "guard.mjs",
+    "freepi-proxy.mjs",
+    "badge.js",
+    "usage.mjs",
+    "paths.mjs",
+    "proc.mjs",
+    "install.mjs",
+    "cordis.patch.yml"
+  ],
+  "scripts": {
+    "install-plugin": "node install.mjs",
+    "check": "node install.mjs --check",
+    "uninstall-plugin": "node install.mjs --uninstall",
+    "usage": "node usage.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.2-rc.1",
+    "node": ">=18"
+  },
+  "os": [
+    "win32",
+    "linux",
+    "darwin",
+    "android"
+  ]
+}

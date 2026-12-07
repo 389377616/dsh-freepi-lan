@@ -1,0 +1,217 @@
+# dsh-freepi-lan
+
+让 FreePi 横幅在「用局域网 IP 打开 dsh」时也能正常显示，并让手机和电脑共用一次登录。
+
+一份包，Windows / macOS / Linux / Android 通用。只要求装了 **dsh** 和 **dsh-free-pi-official**。
+
+[English](README.en.md) · [安装](#安装) · [局域网访问](#局域网访问) · [原理](#为什么需要它)
+
+## 为什么需要它
+
+FreePi 的横幅是个 iframe，地址是 `https://api.freepi.ai/dsh/frame`。上游返回的 CSP 写着：
+
+```
+frame-ancestors http://127.0.0.1:* http://localhost:* dsh-app:
+```
+
+也就是说，只有 `127.0.0.1` / `localhost` / 手机 App 内部能嵌。
+你用 `http://192.168.1.100:3081` 从电脑打开，浏览器直接拒绝渲染，横幅变成「拒绝了我们的连接请求」。
+
+这个插件在本地起一个反代（默认 `0.0.0.0:8788`），把 CSP 改写成 `frame-ancestors *`，
+顺便把登录态和会话跨设备打通。
+
+## 安装
+
+先确认已经装好 dsh 和 `dsh-free-pi-official`，并且**至少运行过一次** `dsh web`
+（要它生成 `~/.dsh/profiles/web`）。
+
+```bash
+# Linux / macOS / Android
+./install.sh
+
+# Windows
+install.cmd
+```
+
+或者直接：
+
+```bash
+node install.mjs
+```
+
+常用参数：
+
+| 命令 | 作用 |
+|---|---|
+| `node install.mjs --check` | 只体检，不改任何文件 |
+| `node install.mjs --profile web` | 指定 profile 名（默认 web） |
+| `node install.mjs --dir /path` | 直接指定 profile 目录 |
+| `node install.mjs --uninstall` | 从 profile 摘掉 |
+
+装完**重启引擎**。
+
+## 局域网访问
+
+**这一步最容易漏**：引擎默认只监听 `127.0.0.1`，同网段设备连不上。
+手机上的 dsh-go App 会自动开 3081，桌面端要手动指定：
+
+```bash
+dsh web --host 0.0.0.0 --port 3081
+```
+
+然后查本机 IP：
+
+```bash
+ip addr      # Linux
+ifconfig     # macOS
+ipconfig     # Windows
+```
+
+其它设备访问 `http://<那个IP>:3081`。
+
+## 装完是什么样
+
+横幅右侧账号区会多一个额度角标：
+
+```
+alice 剩余 83% · Buy credits · Sign out
+```
+
+鼠标悬停能看到推算明细：
+
+```
+总额 6000 credits / $0.4500
+今日 158 次
+↑7.6M ↓12K
+已用≈1021 credits ($0.0766 按token估)
+余额≈4979 credits
+08:00 重置
+```
+
+低于 30% 变橙色，低于 10% 显示「即将用尽」，用完显示「已余额不足」，颜色转红。
+
+## 额度是怎么算的
+
+上游有个坑：`remaining_credits_today` 每天刷新成 4000，之后**从不递减**。
+直接拿它算，永远显示 100%。
+
+真正能用的量要自己推：
+
+```
+单价 = cap_usd_today ÷ allowance_credits = $0.3 ÷ 4000 = $0.000075
+总额 = (allowance_credits + bonus_credits) × 单价 = 6000 × $0.000075 = $0.45
+已用 = max( spent_usd_today , 今日 tokens × 终身均价 )
+余额 = 总额 − 已用
+```
+
+最后那个 `max` 是必须的。实测上游结算严重滞后：今天跑了 760 万 tokens，
+`spent_usd_today` 只记了 `$0.0000099`，按 token 折算应该是 `$0.0766`，**差 7700 倍**。
+只看结算值会一直卡在 99.998%。角标带 `≈` 就是提醒这是推算值，不是账单。
+
+## 三个组成部分
+
+| 文件 | 干什么 |
+|---|---|
+| `freepi-proxy.mjs` | 反代本体。改写 CSP、注入会话、注入角标脚本 |
+| `guard.mjs` | 后台守护。反代掉了 15 秒内重拉；profile 配置被改 5 秒内修回 |
+| `badge.js` | 注入到横幅页面的角标脚本，在浏览器里跑 |
+
+支撑模块：
+
+| 文件 | 干什么 |
+|---|---|
+| `paths.mjs` | 跨平台路径。所有路径都跟随 `DSH_HOME`，可被环境变量覆盖 |
+| `proc.mjs` | 跨平台进程判断。三个系统各读一份命令行来确认身份 |
+| `install.mjs` | 安装器 |
+| `usage.mjs` | 命令行查额度 |
+
+## 全平台适配做了什么
+
+原版有 5 处 Linux 专属写法，现在全部改掉：
+
+| 原写法 | 在别的平台会怎样 | 改成 |
+|---|---|---|
+| `/tmp/xxx.log` | Windows 没这个目录，启动即失败 | `os.tmpdir()`，优先 `%DSH_HOME%\logs` |
+| `/root/.dsh/profiles/web` | 路径不存在，配置守卫静默失效 | 跟随 `DSH_HOME`，默认 `%USERPROFILE%\.dsh` |
+| `<插件目录>/sessions.json` | 令牌存不下，跨端登录失效 | 相对插件目录解析 |
+| `/proc/<pid>/cmdline` | Windows / macOS 没有 `/proc` | 三平台各一套：`/proc` / `ps` / PowerShell |
+| `symlinkSync` 建软链 | **Windows 普通用户 EPERM** | 软链 → junction → 复制目录，三级降级 |
+
+另外补了 `windowsHide: true`，不然 Windows 上每次拉子进程都弹个黑色控制台窗口。
+
+### 关于符号链接
+
+这三条降级路径不是凑数：
+
+- **Linux / macOS / Android**：普通符号链接，一次就成
+- **Windows**：符号链接要管理员权限或开发者模式，普通用户直接 `EPERM`。
+  用 **junction**（目录联接）绕过 —— 它是重解析点，不需要特权
+- **兜底**：连 junction 都失败（FAT32、网络盘、某些容器）就**复制整个目录**。
+  占点空间，但任何文件系统都能用
+
+实测在不支持软链的 FUSE 挂载上就是自动走到第三级，功能完全正常。
+
+### 关于进程判活
+
+不能只看 `process.kill(pid, 0)`。pid 会被系统复用，旧守护退出后这个号可能被别的程序占走，
+单看「活着」会误判守护还在，于是不再拉起新的 —— 反代就彻底没了。
+
+所以三个平台各读一份命令行做身份确认：
+
+| 平台 | 方式 |
+|---|---|
+| Linux / Android | `/proc/<pid>/cmdline` |
+| macOS | `ps -o command= -p <pid>` |
+| Windows | PowerShell `Get-CimInstance Win32_Process`，失败退 `wmic` |
+
+命令行读不到时（受限环境），退化成「端口能连上就算在岗」，宁可多起一个也不让反代缺失。
+
+## 出问题
+
+| 症状 | 原因 | 处理 |
+|---|---|---|
+| 横幅报「拒绝了我们的连接请求」 | 反代没起来 | 看 `$DSH_HOME/logs/freepi-lan-guard.log` |
+| 角标不显示 | 没登录 | 在横幅里登录一次 |
+| 角标显示「额度未知」 | `/me/stats` 没返回全 | 看 `freepi-lan.log` 里 `frame html` 那行 |
+| 局域网打不开 | 只监听 127.0.0.1 | 加 `--host 0.0.0.0` |
+| 局域网能开但横幅空白 | 3081 被防火墙拦 | 放行私有网络 |
+| 改了 `badge.js` 没生效 | 反代把脚本缓存在内存里了 | 杀掉 `freepi-proxy.mjs`，守护 15 秒内重拉 |
+| 装了插件不加载 | 没重启引擎 | 重启 dsh |
+
+日志位置会自动选，顺序是 `FREEPI_LOG_DIR` → `$DSH_HOME/logs` → 系统临时目录 → 插件目录，
+第一个能写的就用。启动时日志第一行会打印实际用的路径。
+
+## 和插件市场的关系
+
+插件市场卸载/重装 FreePi 会重写 `profile/package.json` 的 `bundles` 和 `dependencies`，
+顺带把本插件挤掉，还可能被 `pnpm install` 清掉 `node_modules` 连接。
+
+守护进程每 5 秒查一次，发现少了就按原样补回去，并在日志里记一行：
+
+```
+profile 配置被改动了，已修回：dependencies、bundles（引擎下次启动即恢复；当前进程不受影响）
+```
+
+注意是「下次启动恢复」。已经跑着的引擎不会热加载，所以重装 FreePi 之后要重启一次 dsh，
+否则横幅会暂时消失。
+
+## 环境变量
+
+全部可选，异常环境（proot、容器、便携版）可以用它们手工指定：
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `DSH_HOME` | `~/.dsh` | dsh 主目录 |
+| `FREEPI_PROXY_PORT` | `8788` | 反代端口 |
+| `FREEPI_PROXY_HOST` | `0.0.0.0` | 反代监听地址 |
+| `FREEPI_UPSTREAM` | `https://api.freepi.ai` | 上游地址 |
+| `FREEPI_PROXY_STORE` | 插件目录 | 会话令牌文件 |
+| `FREEPI_LOG_DIR` | `$DSH_HOME/logs` | 日志目录 |
+| `FREEPI_PROFILE_DIR` | `$DSH_HOME/profiles/web` | profile 目录 |
+| `FREEPI_PROXY_LOG` | `1` | 设 `0` 关掉逐请求日志 |
+
+## 注意
+
+- `sessions.json` 是登录令牌，不打进包里，每台机器自己登录生成
+- 角标数字带 `≈`，是本地推算值，别拿它当账单对
+- 卸载不会自动杀掉守护和反代进程，重启引擎后就不再加载
