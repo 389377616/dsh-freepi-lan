@@ -30,7 +30,7 @@ so it creates `~/.dsh/profiles/web`.
 ### One command
 
 ```bash
-git clone https://github.com/USER/dsh-freepi-lan.git
+git clone https://github.com/389377616/dsh-freepi-lan.git
 cd dsh-freepi-lan && node install.mjs
 ```
 
@@ -39,7 +39,7 @@ On Windows double-click `install.cmd`; on Linux / macOS / Android run `./install
 No git? Grab the tarball:
 
 ```bash
-curl -L https://github.com/USER/dsh-freepi-lan/archive/refs/heads/main.tar.gz | tar xz
+curl -L https://github.com/389377616/dsh-freepi-lan/archive/refs/heads/main.tar.gz | tar xz
 cd dsh-freepi-lan-main && node install.mjs
 ```
 

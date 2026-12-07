@@ -28,7 +28,7 @@ frame-ancestors http://127.0.0.1:* http://localhost:* dsh-app:
 ### 一条命令装（推荐）
 
 ```bash
-git clone https://github.com/USER/dsh-freepi-lan.git
+git clone https://github.com/389377616/dsh-freepi-lan.git
 cd dsh-freepi-lan && node install.mjs
 ```
 
@@ -37,7 +37,7 @@ Windows 双击 `install.cmd`，Linux / macOS / Android 用 `./install.sh`，效�
 不用 git 也行，直接下压缩包：
 
 ```bash
-curl -L https://github.com/USER/dsh-freepi-lan/archive/refs/heads/main.tar.gz | tar xz
+curl -L https://github.com/389377616/dsh-freepi-lan/archive/refs/heads/main.tar.gz | tar xz
 cd dsh-freepi-lan-main && node install.mjs
 ```
 
