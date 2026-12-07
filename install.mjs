@@ -205,16 +205,16 @@ say('')
 say('接下来：')
 say('  1. 重启引擎（关掉 dsh 再重新启动）')
 say('  2. 打开界面确认 FreePi 横幅正常显示')
-if (IS_WIN) {
-  say('  3. 局域网访问时，引擎要监听所有网卡：')
-  say('     dsh web --host 0.0.0.0 --port 3081')
-  say('     再用 ipconfig 查本机 IP，其它设备访问 http://<IP>:3081')
-} else if (PLATFORM === 'android' || /proot/i.test(process.env.PREFIX || '')) {
-  say('  3. 手机端 dsh-go 会自己开 3081，直接在同网段设备访问即可')
+// 局域网访问：dsh web 明确拒绝绑定 0.0.0.0，正确做法是装 @xiazhi88/dshgo。
+// 手机端 dsh-go 已自带等价能力，不用重复装。
+const ON_PHONE = PLATFORM === 'android' || /proot/i.test(process.env.PREFIX || '')
+if (!ON_PHONE) {
+  say('  3. 要让别的设备用局域网 IP 打开，装 @xiazhi88/dshgo：')
+  say('     dsh plugin add @xiazhi88/dshgo')
+  say('     装完在 设置 → 局域网访问 里就有地址和二维码')
+  say('     （dsh web 固定只监听 127.0.0.1，--host 0.0.0.0 会直接被拒绝）')
 } else {
-  say('  3. 局域网访问时，引擎要监听所有网卡：')
-  say('     dsh web --host 0.0.0.0 --port 3081')
-  say('     再用 ip addr / ifconfig 查本机 IP')
+  say('  3. 手机端 dsh-go 自带局域网转发，同网段设备直接连 3081 即可')
 }
 say('')
 say(`日志：${join(dshHome(), 'logs')}`)

@@ -66,14 +66,44 @@ Restart the engine afterwards.
 
 ## LAN access
 
-**This is the step people miss.** The engine listens on `127.0.0.1` by default, so other devices
-on your network cannot reach it. The phone app opens port 3081 automatically; on desktop you have to say so:
+**This is the step people miss, and there is more than one way to get it wrong.**
 
-```bash
-dsh web --host 0.0.0.0 --port 3081
+`dsh web` always binds `127.0.0.1`. Asking for all interfaces is rejected outright:
+
+```
+$ dsh web --host 0.0.0.0
+error: --host 0.0.0.0 is an unspecified (wildcard) address, which is not supported:
+binding every interface would expose remote code execution to the network;
+bind one concrete IPv4 or IPv6 address instead
 ```
 
-Then find your address:
+So do **not** count on `--host 0.0.0.0`. Install [`@xiazhi88/dshgo`](https://github.com/xiazhi88/dshgo) instead:
+
+```bash
+dsh plugin add @xiazhi88/dshgo
+```
+
+It forwards `127.0.0.1:3080` to `0.0.0.0:3081`, satisfies the `/api` Host/Origin fence,
+and gives you a QR code plus mobile layout. After installing, the address is under
+**Settings → LAN access**.
+
+> These two plugins complement each other:
+> `dshgo` makes the UI reachable from other devices;
+> this plugin keeps the banner from showing "refused to connect" once it is reachable.
+> With only `dshgo`, the UI loads over LAN but the banner is blank.
+> With only this plugin, the banner is fine but nothing can reach it.
+
+### Manual alternative
+
+To try it without `dshgo`, bind one concrete interface and whitelist the authority:
+
+```bash
+dsh web --host 192.168.1.100 --port 3081 --trusted-host 192.168.1.100:3081
+```
+
+The downside: change networks and the command needs editing. That is exactly why `dshgo` exists.
+
+### Find your address
 
 ```bash
 ip addr      # Linux

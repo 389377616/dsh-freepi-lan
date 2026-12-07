@@ -64,14 +64,41 @@ node install.mjs --dir ~/.dsh/profiles/web
 
 ## 局域网访问
 
-**这一步最容易漏**：引擎默认只监听 `127.0.0.1`，同网段设备连不上。
-手机上的 dsh-go App 会自动开 3081，桌面端要手动指定：
+**这一步最容易漏，而且做错的方式不止一种。**
 
-```bash
-dsh web --host 0.0.0.0 --port 3081
+`dsh web` 固定只监听 `127.0.0.1`。想绑所有网卡会直接被拒绝：
+
+```
+$ dsh web --host 0.0.0.0
+error: --host 0.0.0.0 is an unspecified (wildcard) address, which is not supported:
+binding every interface would expose remote code execution to the network;
+bind one concrete IPv4 or IPv6 address instead
 ```
 
-然后查本机 IP：
+所以**不要**指望 `--host 0.0.0.0`。正确做法是装 [`@xiazhi88/dshgo`](https://github.com/xiazhi88/dshgo)：
+
+```bash
+dsh plugin add @xiazhi88/dshgo
+```
+
+它做三件事：把 `127.0.0.1:3080` 转发到 `0.0.0.0:3081`、处理 `/api` 的 Host/Origin 栅栏、
+给出二维码和移动端布局。装完在 **设置 → 局域网访问** 里就能看到地址。
+
+> 本插件和它是配合关系，不是替代关系：
+> `dshgo` 负责「让别的设备能连进来」，本插件负责「连进来之后横幅不报拒绝连接」。
+> 只装 `dshgo`，局域网能打开界面但横幅空白；只装本插件，横幅修好了但没人连得进来。
+
+### 不用 dshgo 的手工方案
+
+如果只想临时试一下，绑一个具体网卡地址也成立，但要同时放行 Host：
+
+```bash
+dsh web --host 192.168.1.100 --port 3081 --trusted-host 192.168.1.100:3081
+```
+
+缺点是 IP 一变就得改命令 —— 这正是 `dshgo` 存在的理由。
+
+### 查本机 IP
 
 ```bash
 ip addr      # Linux
