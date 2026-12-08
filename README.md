@@ -25,7 +25,21 @@ frame-ancestors http://127.0.0.1:* http://localhost:* dsh-app:
 先确认已经装好 dsh 和 `dsh-free-pi-official`，并且**至少运行过一次** `dsh web`
 （要它生成 `~/.dsh/profiles/web`）。
 
-### 一条命令装（推荐）
+### 插件页一键装（最简单）
+
+打开 `dsh web` 的插件页 →「添加插件」，输入：
+
+```
+github:389377616/dsh-freepi-lan
+```
+
+装完**重启引擎**。命令行等效：
+
+```bash
+dsh plugin add github:389377616/dsh-freepi-lan
+```
+
+### 一条命令装（克隆安装，推荐）
 
 ```bash
 git clone https://github.com/389377616/dsh-freepi-lan.git

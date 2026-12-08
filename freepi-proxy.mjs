@@ -246,69 +246,105 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/dsh/frame') delete headers['accept-encoding'] // 要改写 HTML，必须明文
   if (body) headers['content-length'] = String(body.length)
 
-  const out = https.request(
-    {
-      host: upstream.hostname,
-      port: upstream.port || 443,
-      path: target.pathname + target.search,
-      method: req.method,
-      headers,
-      servername: upstream.hostname,
-    },
-    (up) => {
-      const copy = { ...up.headers }
-      delete copy['content-security-policy']
-      // 上游报错时记一笔，定位原生界面「本轮出错」的根因
-      if (logOn && (up.statusCode || 200) >= 400) {
-        console.log(new Date().toISOString(), '  UPSTREAM-ERR', req.method, req.url, '->', up.statusCode)
-      }
-      delete copy['content-security-policy-report-only']
-      delete copy['strict-transport-security']
-      delete copy['alt-svc']
-      copy['content-security-policy'] = CSP
+  // 上游 502/503（网关抖动）或连接错误：整包重发，透明重试。
+  // 只在响应还没开始吐字时重试（未 writeHead），已输出的内容不会被复制。
+  const RETRY_MS = Number(process.env.FREEPI_PROXY_RETRY_MS) || 2000
+  const RETRY_MAX = Number(process.env.FREEPI_PROXY_RETRY_MAX) || 1
 
-      const isFrameHtml = url.pathname === '/dsh/frame' && String(up.headers['content-type'] || '').includes('text/html')
-      const shared = isFrameHtml ? sessions[queryId] : null
-      if (!isFrameHtml) {
-        res.writeHead(up.statusCode || 502, copy)
-        up.pipe(res)
+  const forward = (attempt) => new Promise((resolve) => {
+    const transport = upstream.protocol === 'http:' ? http : https
+    const out = transport.request(
+      {
+        host: upstream.hostname,
+        port: upstream.port || (upstream.protocol === 'http:' ? 80 : 443),
+        path: target.pathname + target.search,
+        method: req.method,
+        headers,
+        ...(transport === https ? { servername: upstream.hostname } : {}),
+      },
+      (up) => {
+        const copy = { ...up.headers }
+        delete copy['content-security-policy']
+        delete copy['content-security-policy-report-only']
+        delete copy['strict-transport-security']
+        delete copy['alt-svc']
+        copy['content-security-policy'] = CSP
+
+        const upStatus = up.statusCode || 502
+
+        // 网关抖动：读掉这次错误响应体，等一下整包重发
+        if ((upStatus === 502 || upStatus === 503) && attempt < RETRY_MAX) {
+          up.resume()
+          up.on('end', () => {
+            if (logOn) console.log(new Date().toISOString(), '  UPSTREAM-RETRY', req.method, req.url, '->', upStatus, 'attempt', attempt + 1)
+            setTimeout(() => resolve(forward(attempt + 1)), RETRY_MS)
+          })
+          up.on('error', () => resolve(forward(attempt + 1)))
+          return
+        }
+
+        // 上游报错时记一笔，定位原生界面「本轮出错」的根因
+        if (logOn && upStatus >= 400) {
+          console.log(new Date().toISOString(), '  UPSTREAM-ERR', req.method, req.url, '->', upStatus)
+        }
+
+        const isFrameHtml = url.pathname === '/dsh/frame' && String(up.headers['content-type'] || '').includes('text/html')
+        const shared = isFrameHtml ? sessions[queryId] : null
+        if (!isFrameHtml) {
+          res.writeHead(upStatus, copy)
+          up.pipe(res)
+          up.on('error', () => { if (!res.writableEnded) res.destroy() })
+          resolve()
+          return
+        }
+
+        const parts = []
+        up.on('data', (chunk) => parts.push(chunk))
+        up.on('end', () => {
+          let html = Buffer.concat(parts).toString('utf8')
+          let boot = ''
+          if (shared) {
+            boot += `<script>try{localStorage.setItem('fp_session',${JSON.stringify(shared.token)})` +
+              (shared.handle ? `;localStorage.setItem('fp_handle',${JSON.stringify(shared.handle)})` : '') +
+              '}catch(e){}</script>\n'
+          }
+          // 额度角标：原地补在账号区后面，显示「handle 剩余 30%」
+          if (badgeJs) boot += `<script src="${BADGE_PATH}"></script>\n`
+          html = html.includes('src="frame.js"')
+            ? html.replace('<script type="module" src="frame.js">', boot + '<script type="module" src="frame.js">')
+            : html.replace('</body>', boot + '</body>')
+          delete copy['content-length']
+          delete copy['content-encoding']
+          res.writeHead(upStatus, copy)
+          res.end(html)
+          if (logOn) console.log('  frame html: session=' + (shared ? 'yes' : 'no') + ' badge=' + (badgeJs ? 'yes' : 'no'))
+          resolve()
+        })
+        up.on('error', () => {
+          if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
+          res.end('freepi-proxy upstream error\n')
+          resolve()
+        })
+      },
+    )
+
+    out.on('error', (err) => {
+      // 连接层错误（DNS、TLS、超时）同样吃一次重试
+      if (attempt < RETRY_MAX && !res.headersSent) {
+        if (logOn) console.log(new Date().toISOString(), '  UPSTREAM-RETRY', req.method, req.url, 'conn-error attempt', attempt + 1)
+        setTimeout(() => resolve(forward(attempt + 1)), RETRY_MS)
         return
       }
+      if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
+      res.end('freepi-proxy upstream error: ' + err.message + '\n')
+      resolve()
+    })
 
-      const parts = []
-      up.on('data', (chunk) => parts.push(chunk))
-      up.on('end', () => {
-        let html = Buffer.concat(parts).toString('utf8')
-        let boot = ''
-        if (shared) {
-          boot += `<script>try{localStorage.setItem('fp_session',${JSON.stringify(shared.token)})` +
-            (shared.handle ? `;localStorage.setItem('fp_handle',${JSON.stringify(shared.handle)})` : '') +
-            '}catch(e){}</script>\n'
-        }
-        // 额度角标：原地补在账号区后面，显示「handle 剩余 30%」
-        if (badgeJs) boot += `<script src="${BADGE_PATH}"></script>\n`
-        html = html.includes('src="frame.js"')
-          ? html.replace('<script type="module" src="frame.js">', boot + '<script type="module" src="frame.js">')
-          : html.replace('</body>', boot + '</body>')
-        delete copy['content-length']
-        delete copy['content-encoding']
-        res.writeHead(up.statusCode || 502, copy)
-        res.end(html)
-        if (logOn) console.log('  frame html: session=' + (shared ? 'yes' : 'no') + ' badge=' + (badgeJs ? 'yes' : 'no'))
-      })
-      up.on('error', () => {
-        if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
-        res.end('freepi-proxy upstream error\n')
-      })
-    },
-  )
-
-  out.on('error', (err) => {
-    if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
-    res.end('freepi-proxy upstream error: ' + err.message + '\n')
+    if (body) out.end(body)
+    else out.end()
   })
-  if (body) out.end(body)
-  else out.end()
+
+  await forward(0)
 })
 
 server.on('error', (error) => {

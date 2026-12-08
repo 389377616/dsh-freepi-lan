@@ -6,6 +6,22 @@ All notable changes to `dsh-freepi-lan`, in Chinese and English.
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+--- 
+
+## 0.3.0 — 2026-12-09
+
+### 新增 · Added
+
+**支持插件页一键安装。** 在 `dsh web` 插件页输入 `github:389377616/dsh-freepi-lan` 即可安装，无需下载解压；命令行等效 `dsh plugin add github:389377616/dsh-freepi-lan`。
+
+One-click install from the plugin page is now supported. Enter `github:389377616/dsh-freepi-lan` in the `dsh web` plugin page (CLI equivalent: `dsh plugin add github:389377616/dsh-freepi-lan`), no manual download needed.
+
+### 增强 · Improved
+
+**上游 502/503 自动重试。** 反代遇到上游网关抖动（502/503）或连接层错误时，等 2 秒整包透明重发一次，客户端基本不再看到「重试一下」。可调：`FREEPI_PROXY_RETRY_MS`（重试间隔，默认 2000 毫秒）、`FREEPI_PROXY_RETRY_MAX`（最大重试次数，默认 1）。已流式输出到一半的响应不重试，避免内容重复。
+
+The proxy now transparently retries once after a 2s pause when the upstream answers 502/503 or a connection-level error occurs — the client rarely sees "Retry in a moment" anymore. Tune with `FREEPI_PROXY_RETRY_MS` (default 2000 ms) and `FREEPI_PROXY_RETRY_MAX` (default 1). Responses that already started streaming are not retried, so content is never duplicated.
+
 ---
 
 ## 0.2.1 — 2026-12-08

@@ -27,7 +27,21 @@ This plugin runs a small local reverse proxy (default `0.0.0.0:8788`) that rewri
 Make sure dsh and `dsh-free-pi-official` are installed, and that you have **started `dsh web` at least once**
 so it creates `~/.dsh/profiles/web`.
 
-### One command
+### One-click from the plugin page (easiest)
+
+Open the plugin page in `dsh web` → Add plugin, enter:
+
+```
+github:389377616/dsh-freepi-lan
+```
+
+Restart the engine afterwards. Equivalent CLI:
+
+```bash
+dsh plugin add github:389377616/dsh-freepi-lan
+```
+
+### One command (clone install, recommended)
 
 ```bash
 git clone https://github.com/389377616/dsh-freepi-lan.git
