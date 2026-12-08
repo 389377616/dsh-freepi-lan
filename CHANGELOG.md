@@ -8,6 +8,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 --- 
 
+## 0.3.1 — 2026-12-09
+
+### 新增 · Added
+
+**网页版登录后自动隐藏横幅。** 在浏览器里登录 FreePi 并配对横幅后，网页右上角的横幅会自动折叠，不再挡聊天界面；未登录时横幅保留作为登录入口。同一账号在手机原生界面/其他设备仍照常显示横幅（服务器视角横幅始终在线，额度正常结算）。
+
+The web banner now hides automatically after you sign in. Once you log in and pair the banner in the browser, the FreePi bar (top-right dock) collapses so it no longer covers the chat UI; while signed out it stays as the sign-in entry. The banner keeps serving on the native phone UI and other devices under the same account — from the server's view the banner is always online, so credits keep settling normally.
+
+实现：`client.js`（宿主页模块）监听代理注入的登录态广播并隐藏横幅，登录状态记忆在本地，刷新页面试试即恢复；改回未登录立即恢复入口。仅改代理注入，官方插件未动，可随时卸载恢复原样。
+
+How: a host-page module (`client.js`) listens for the sign-in broadcast injected by the proxy and hides the banner; the state is remembered locally and reapplied on refresh; signing out restores the entry immediately. Only the proxy injection changed — the official plugin is untouched and uninstalling restores the original behavior.
+
+---
+
 ## 0.3.0 — 2026-12-09
 
 ### 新增 · Added
