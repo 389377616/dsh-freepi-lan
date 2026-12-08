@@ -5,8 +5,12 @@
   "description": "让 FreePi 横幅在局域网地址下也能显示，并跨设备同步登录与额度角标。全平台通用。",
   "type": "module",
   "main": "index.js",
+  "exports": {
+    "./client": "./client.js"
+  },
   "files": [
     "index.js",
+    "client.js",
     "guard.mjs",
     "freepi-proxy.mjs",
     "badge.js",
@@ -23,6 +27,10 @@
     "usage": "node usage.mjs"
   },
   "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true
+    },
     "bundle": {
       "patch": "./cordis.patch.yml"
     }

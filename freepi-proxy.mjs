@@ -303,6 +303,9 @@ const server = http.createServer(async (req, res) => {
         up.on('end', () => {
           let html = Buffer.concat(parts).toString('utf8')
           let boot = ''
+          // 登录态广播：宿主 client.js 靠它折叠/恢复横幅。
+          // 每次 frame HTML 加载都发（含未登录 false），配对回跳和退出登录都会触发。
+          boot += `<script>try{parent.postMessage({type:'freepi:lan-signed-in',signedIn:${shared ? 'true' : 'false'}},'*')}catch(e){}</script>\n`
           if (shared) {
             boot += `<script>try{localStorage.setItem('fp_session',${JSON.stringify(shared.token)})` +
               (shared.handle ? `;localStorage.setItem('fp_handle',${JSON.stringify(shared.handle)})` : '') +
