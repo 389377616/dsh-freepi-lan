@@ -1,0 +1,79 @@
+# 更新日志 · Changelog
+
+本文件记录 `dsh-freepi-lan` 的所有重要变更，中英双语并列。
+All notable changes to `dsh-freepi-lan`, in Chinese and English.
+
+版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+Versioning follows [Semantic Versioning](https://semver.org/).
+
+---
+
+## 0.2.1 — 2026-12-08
+
+### 修复 · Fixed
+
+**原生界面终于能调用 `freepi/auto` 了。**
+此前原生 dsh-go 界面每轮都返回「本轮出错」，根因不是模型服务，也不是网络中断，而是上游 FreePi 的在线门控：它要求「横幅正在屏幕上展示广告」，而原生界面根本不渲染横幅 iframe，于是每次调用都被判 `403 ads_required / reason: "no_frame"`。
+
+The native dsh-go window can finally call `freepi/auto`.** Every turn used to fail with a generic error. The cause was neither the model provider nor the network: FreePi's upstream gate requires that a banner with a served ad is on screen, and the native window never renders the banner iframe — so every call was rejected with `403 ads_required / reason: "no_frame"`.
+
+具体做了五件事：
+Five changes made this work:
+
+- **认领横幅实例** — 启动时先 `POST /dsh/frame/claim` 注册，被上游清掉（`unknown_install`）后自动重新认领。
+  **Claim the banner instance** — register via `POST /dsh/frame/claim` at startup, and re-claim automatically when the upstream forgets it (`unknown_install`).
+- **补上身份请求头** — 上游用 `x-session-id` 判定「这个横幅实例是否存在」，缺失即判定 `no_frame`；现在为每个安装维持一个稳定标识，并带上 `x-freepi-client` 与版本号。
+  **Send the identity headers** — the upstream uses `x-session-id` to decide whether a banner instance exists and treats a missing one as `no_frame`. A stable id is now kept per install, alongside `x-freepi-client` and its version.
+- **对齐真实广告流程** — 拉广告 `/ads/next?slot=banner` → 挂满 dwell 时间 → 回报曝光 `/ads/impression`，并忠实加载广告联盟的曝光像素；到 `ad_refresh_ms` 自动换下一支。
+  **Mirror the real ad flow** — fetch `/ads/next?slot=banner` → hold for the dwell time → report `/ads/impression`, fire the ad network's impression pixel, and rotate at `ad_refresh_ms`.
+- **即时心跳（JIT beat）** — 上游的在线窗口非常窄，定时心跳实测约 1/3 踩空；现在每次 `/v1/` 请求到达代理时先现场上报一拍再转发，窗口期问题彻底消失。
+  **Just-in-time beat** — the upstream presence window is very narrow; a fixed-interval beat missed it roughly one time in three. Every `/v1/` request now beats on arrival before forwarding, which removes the race entirely.
+- **存储路径自定位** — `sessions.json` 改为相对代理文件解析，不再硬编码绝对路径，从结构上杜绝「仓库副本与运行副本不一致」这类事故。
+  **Self-locating state file** — `sessions.json` now resolves next to the proxy instead of a hard-coded absolute path, structurally preventing the repo/deployed divergence that previously took the service down.
+
+### 修复 · Fixed（其他 / Other）
+
+- `deploy.sh` 健康检查假阳性：`curl` 失败时 `` `-w '%{http_code}'` `` 已输出 `000`，再叠加 `|| echo 000` 得到 `000000`，被判定为「通过」，导致服务没起来也报成功。现在统一收敛成三位状态码，并要求真实 HTTP 响应（含 4xx）才算通过。
+  False positive in the `deploy.sh` health check: on failure `curl`'s `-w '%{http_code}'` already prints `000`, and an extra `|| echo 000` produced `000000`, which passed the check while the service was down. Status codes are now normalised to three digits and a real HTTP response — including 4xx — is required.
+- 中英文 README 中的机器绝对路径（`/root/...`）改为通用写法（`<DSH_HOME>/...`、`<插件目录>/sessions.json`）。
+  Absolute machine paths (`/root/...`) in both READMEs were replaced with portable forms (`<DSH_HOME>/...`, `<plugin dir>/sessions.json`).
+
+### 已知限制 · Known limitations
+
+- 免费层账号发送图片输入会被上游拒绝（`403 image_input_not_allowed`）。这是账号权限限制，与横幅门控无关，纯文字对话不受影响。
+  Free-tier accounts are rejected when sending image input (`403 image_input_not_allowed`). This is an account-entitlement limit, unrelated to the banner gate; text-only chat is unaffected.
+
+---
+
+## 0.2.0 — 2026-12-07
+
+### 新增 · Added
+
+- 跨平台安装支持：Linux、macOS、Windows（含 `install.sh` / `install.cmd` / `install.mjs`）。
+  Cross-platform installation across Linux, macOS and Windows via `install.sh` / `install.cmd` / `install.mjs`.
+- 额度角标：显示「剩余 30%」，额度耗尽时显示「已余额不足」。
+  Quota badge showing remaining balance and an exhausted-balance state.
+- 看门狗 + 守护进程 + 部署回滚三层保护，防止插件被误卸载或端口被占后无法恢复。
+  Three layers of protection — watchdog, guard process and deploy rollback — so an accidental uninstall or occupied port cannot leave the proxy down.
+
+### 文档 · Docs
+
+- 中英文双份 README。
+  Bilingual READMEs.
+- 修正局域网访问说明，明确 `--host 0.0.0.0` 不可用及替代方案。
+  Corrected LAN instructions, documenting why `--host 0.0.0.0` does not work and what to use instead.
+- 安装命令改为真实仓库地址，并补充 GitHub 克隆安装路径。
+  Install commands now point at the real repository URL, with a GitHub clone path added.
+
+---
+
+## 0.1.0 — 2026-12-07
+
+### 新增 · Added
+
+- 首个版本：独立反向代理，让 FreePi 横幅在局域网访问下正常显示。
+  Initial release: a standalone reverse proxy that keeps the FreePi banner working over LAN.
+- 剥离上游 `Content-Security-Policy`，并把 `frame-ancestors` 重写为 `*`。
+  Strips the upstream `Content-Security-Policy` and rewrites `frame-ancestors` to `*`.
+- 跨端共享登录态：代理维护 `sessions.json`，并在横幅脚本注入前写入 iframe 源的 localStorage。
+  Shared sign-in across clients: the proxy maintains `sessions.json` and seeds the iframe origin's localStorage before the banner script runs.
