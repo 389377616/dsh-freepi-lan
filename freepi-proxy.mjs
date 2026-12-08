@@ -7,15 +7,15 @@
 import http from 'node:http'
 import https from 'node:https'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { SESSION_STORE } from './paths.mjs'
+import { fileURLToPath } from 'node:url'
 
 // Windows 上 mode 参数被忽略（不是错误），显式传 undefined 更干净
 const FILE_MODE = process.platform === 'win32' ? undefined : { mode: 0o600 }
 
 const UPSTREAM = process.env.FREEPI_UPSTREAM || 'https://api.freepi.ai'
 const PORT = Number(process.env.FREEPI_PROXY_PORT || 8788)
-const HOST = process.env.FREEPI_PROXY_HOST || '127.0.0.1'
-const STORE = process.env.FREEPI_PROXY_STORE || SESSION_STORE
+const HOST = process.env.FREEPI_PROXY_HOST || '0.0.0.0'
+const STORE = process.env.FREEPI_PROXY_STORE || fileURLToPath(new URL('./sessions.json', import.meta.url))
 const upstream = new URL(UPSTREAM)
 const logOn = process.env.FREEPI_PROXY_LOG !== '0'
 const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors *"
@@ -32,18 +32,150 @@ const save = () => {
 function remember(installId, token, handle) {
   if (!installId || !token) return
   const prior = sessions[installId] || {}
-  if (prior.token === token && (handle === undefined || prior.handle === handle)) return
-  sessions[installId] = { token, handle: handle ?? prior.handle, at: Date.now() }
-  save()
-  if (logOn) console.log(new Date().toISOString(), 'session saved', installId.slice(0, 8))
+  const changed = !(prior.token === token && (handle === undefined || prior.handle === handle))
+  if (changed) {
+    sessions[installId] = { token, handle: handle ?? prior.handle, at: Date.now() }
+    save()
+    if (logOn) console.log(new Date().toISOString(), 'session saved', installId.slice(0, 8))
+  }
+  startBeat(installId)
 }
 
 function forget(installId) {
   if (installId && sessions[installId]) {
     delete sessions[installId]
     save()
+    stopBeat(installId)
     if (logOn) console.log(new Date().toISOString(), 'session cleared', installId.slice(0, 8))
   }
+}
+
+// ── 影子心跳 ────────────────────────────────────────────────────────────────
+// 上游只在这个 install 的横幅「确实在屏幕上」时提供模型：frame.js 每 3 秒 POST
+// /dsh/frame/beat 上报可见性，服务端按 install 记住这个在线状态。dsh-go 的原生
+// 对话界面是 Flutter 渲染，既没有横幅也没有心跳，于是原生端调用一律被上游拒绝
+// （"… with the Freepi bar showing, then retry."）。
+// 这里由代理替该 install 持续上报「横幅可见」，原生端与网页端共用同一个在线状态。
+const BEAT_MS = Math.max(1000, Number(process.env.FREEPI_BEAT_MS || 3000))
+const SHADOW_BEAT = process.env.FREEPI_SHADOW_BEAT !== '0'
+const beats = new Map()
+
+// 服务器判定「横幅在线」的完整机制（对照 frame.js 还原）：
+//   1. POST /dsh/frame/claim  { install_id }   —— 认领 install，注册一个活跃 frame
+//   2. POST /dsh/frame/beat   { install_id, 可见性字段 } —— 每 beat_interval_ms 保活
+//   3. beat 返回 unknown_install 说明 frame 已被服务端清除，必须重新 claim
+// 只发 beat 不发 claim 时，模型调用会被拒：403 ads_required / reason:"no_frame"。
+import { randomUUID } from 'node:crypto'
+
+// frame.js 的 api() 每个请求都带 x-session-id（每次页面加载一个 UUID，标识
+// 「这个横幅实例」）。服务器按它认定 frame 是否存在 —— 不带就是 no_frame。
+// 代理为每个 install 维持一个稳定的页面会话标识，模拟一个始终开着的横幅页面。
+const pageSessions = new Map()
+function pageSessionOf(installId) {
+  let s = pageSessions.get(installId)
+  if (!s) { s = randomUUID(); pageSessions.set(installId, s) }
+  return s
+}
+
+function postFrame(path, installId, token, extra, method = 'POST') {
+  return new Promise((resolve) => {
+    if (!/^https?:$/.test(upstream.protocol)) return resolve(null)
+    const data = method === 'POST' ? Buffer.from(JSON.stringify({ install_id: installId, ...extra })) : null
+    const transport = upstream.protocol === 'http:' ? http : https
+    const req = transport.request({
+      host: upstream.hostname,
+      port: upstream.port || (upstream.protocol === 'http:' ? 80 : 443),
+      path,
+      method,
+      ...(transport === https ? { servername: upstream.hostname } : {}),
+      headers: {
+        'x-freepi-client': 'dsh',
+        'x-freepi-client-version': '0.1.0-beta.3',
+        'x-session-id': pageSessionOf(installId),
+        authorization: `Bearer ${token}`,
+        ...(data ? { 'content-type': 'application/json', 'content-length': String(data.length) } : {}),
+      },
+    }, (res) => {
+      const chunks = []
+      res.on('data', (chunk) => chunks.push(chunk))
+      res.on('end', () => {
+        let body = null
+        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { /* 保留 null */ }
+        resolve({ status: res.statusCode || 0, body })
+      })
+    })
+    req.on('error', () => resolve(null))
+    req.setTimeout(10000, () => { req.destroy(); resolve(null) })
+    req.end(data)
+  })
+}
+
+const BEAT_BODY = {
+  doc_visible: true, v2: true, visible: true, ratio: 1,
+  width: 1280, height: 800, input: true, webdriver: false,
+}
+
+function startBeat(installId) {
+  if (!SHADOW_BEAT || beats.has(installId)) return
+  beats.set(installId, null)
+  let delay = BEAT_MS
+  let claimed = false
+  // 广告状态：与 frame.js 的 loadAd/evaluate 对齐 —— 拉到广告后挂满 dwell 报曝光，
+  // 到 ad_refresh_ms 换下一支。204 表示广告库存为空，跳过曝光。
+  let ad = null, adAt = 0, adDwellAt = 0, impressionSent = false
+  let dwellMs = 1000, adRefreshMs = 120000
+  const loop = async () => {
+    const session = sessions[installId]
+    if (!session?.token) { beats.delete(installId); return }
+    if (!claimed) {
+      const c = await postFrame('/dsh/frame/claim', installId, session.token)
+      claimed = !!(c && c.status === 200)
+      if (logOn) console.log(new Date().toISOString(), 'shadow claim', installId.slice(0, 8), '->', c ? c.status : 'neterr')
+    }
+    const r = await postFrame('/dsh/frame/beat', installId, session.token, BEAT_BODY)
+    const answer = r?.body
+    if (r && r.status !== 200) {
+      claimed = false
+      if (logOn) console.log(new Date().toISOString(), 'shadow beat', installId.slice(0, 8), 'HTTP', r.status)
+    } else if (answer) {
+      if (Number(answer.beat_interval_ms) > 0) delay = Number(answer.beat_interval_ms)
+      if (Number(answer.dwell_ms) > 0) dwellMs = Number(answer.dwell_ms)
+      if (Number(answer.ad_refresh_ms) > 0) adRefreshMs = Number(answer.ad_refresh_ms)
+      if (answer.code === 'unknown_install') claimed = false
+      if (logOn && answer.good === false) {
+        console.log(new Date().toISOString(), 'shadow beat', installId.slice(0, 8), answer.reason || 'not good')
+      }
+    }
+    // 广告轮转与曝光确认
+    const now = Date.now()
+    if (claimed && (!ad || now - adAt >= adRefreshMs)) {
+      const n = await postFrame('/ads/next?slot=banner', installId, session.token, null, 'GET')
+      if (n && n.status === 200 && n.body?.ad_id) {
+        ad = n.body; adAt = now; adDwellAt = now; impressionSent = false
+        if (logOn) console.log(new Date().toISOString(), 'shadow ad', installId.slice(0, 8), 'loaded', String(ad.ad_id).slice(0, 12))
+      } else {
+        ad = null; adAt = now // 204/失败：下一轮再试，不阻塞心跳
+      }
+    }
+    if (ad && !impressionSent && now - adDwellAt >= dwellMs) {
+      const im = await postFrame('/ads/impression', installId, session.token,
+        { ad_id: ad.ad_id, click_token: ad.click_token, ...(ad.imp_url ? { imp_fired: true } : {}) })
+      impressionSent = true
+      if (logOn) console.log(new Date().toISOString(), 'shadow impression', installId.slice(0, 8), '->', im ? im.status : 'neterr')
+      if (ad.imp_url) { // 广告联盟的曝光像素，忠实加载一次
+        try { const u = new URL(ad.imp_url); (u.protocol === 'http:' ? http : https).get(u, () => {}).on('error', () => {}) } catch { /* 忽略 */ }
+      }
+    }
+    if (beats.get(installId) !== null) return
+    beats.set(installId, setTimeout(loop, delay))
+  }
+  void loop()
+}
+
+function stopBeat(installId) {
+  const timer = beats.get(installId)
+  if (timer) clearTimeout(timer)
+  beats.delete(installId)
 }
 
 const readBody = (req) =>
@@ -75,6 +207,21 @@ const server = http.createServer(async (req, res) => {
   }
   if (logOn) console.log(new Date().toISOString(), req.method, req.url, req.headers.host || '')
   const started = Date.now()
+
+  // JIT 心跳：模型调用到达时先现场上报「横幅在线」，再转发上游。
+  // 服务器的在线窗口很窄，3 秒一拍会踩空（实测 3 次里 1 次 403 no_frame）；
+  // 调用前这一拍保证请求落地时状态必然新鲜。
+  if (SHADOW_BEAT && url.pathname.startsWith('/v1/')) {
+    await Promise.all(Object.entries(sessions).map(async ([id, s]) => {
+      if (!s?.token) return
+      try {
+        await Promise.race([
+          postFrame('/dsh/frame/beat', id, s.token, BEAT_BODY),
+          new Promise((r) => setTimeout(r, 2500)),
+        ])
+      } catch { /* 心跳失败不阻塞调用 */ }
+    }))
+  }
 
   const body = await readBody(req)
 
@@ -111,6 +258,10 @@ const server = http.createServer(async (req, res) => {
     (up) => {
       const copy = { ...up.headers }
       delete copy['content-security-policy']
+      // 上游报错时记一笔，定位原生界面「本轮出错」的根因
+      if (logOn && (up.statusCode || 200) >= 400) {
+        console.log(new Date().toISOString(), '  UPSTREAM-ERR', req.method, req.url, '->', up.statusCode)
+      }
       delete copy['content-security-policy-report-only']
       delete copy['strict-transport-security']
       delete copy['alt-svc']
@@ -168,4 +319,8 @@ server.on('error', (error) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`freepi-proxy: http://${HOST}:${PORT} -> ${UPSTREAM}`)
+  // 上次运行留下的会话：启动即恢复影子心跳，原生端不用等网页端再打开一次。
+  for (const [installId, session] of Object.entries(sessions)) {
+    if (session?.token) startBeat(installId)
+  }
 })

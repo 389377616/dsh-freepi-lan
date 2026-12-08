@@ -171,7 +171,7 @@ alice 剩余 83% · Buy credits · Sign out
 | 原写法 | 在别的平台会怎样 | 改成 |
 |---|---|---|
 | `/tmp/xxx.log` | Windows 没这个目录，启动即失败 | `os.tmpdir()`，优先 `%DSH_HOME%\logs` |
-| `/root/.dsh/profiles/web` | 路径不存在，配置守卫静默失效 | 跟随 `DSH_HOME`，默认 `%USERPROFILE%\.dsh` |
+| `<DSH_HOME>/profiles/web` | 路径不存在，配置守卫静默失效 | 跟随 `DSH_HOME`，默认 `%USERPROFILE%\.dsh` |
 | `<插件目录>/sessions.json` | 令牌存不下，跨端登录失效 | 相对插件目录解析 |
 | `/proc/<pid>/cmdline` | Windows / macOS 没有 `/proc` | 三平台各一套：`/proc` / `ps` / PowerShell |
 | `symlinkSync` 建软链 | **Windows 普通用户 EPERM** | 软链 → junction → 复制目录，三级降级 |

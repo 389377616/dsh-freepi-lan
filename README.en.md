@@ -178,8 +178,8 @@ The original had five Linux-only assumptions:
 | Original | What breaks elsewhere | Now |
 |---|---|---|
 | `/tmp/xxx.log` | No such dir on Windows, fails at startup | `os.tmpdir()`, preferring `%DSH_HOME%\logs` |
-| `/root/.dsh/profiles/web` | Path doesn't exist, config guard silently dies | Follows `DSH_HOME`, defaults to `%USERPROFILE%\.dsh` |
-| `/root/.dsh/plugins/.../sessions.json` | Token can't be saved, cross-device login breaks | Resolved relative to the plugin |
+| `<DSH_HOME>/profiles/web` | Path doesn't exist, config guard silently dies | Follows `DSH_HOME`, defaults to `%USERPROFILE%\.dsh` |
+| `<plugin dir>/sessions.json` | Token can't be saved, cross-device login breaks | Resolved relative to the plugin |
 | `/proc/<pid>/cmdline` | No `/proc` on Windows or macOS | Three backends: `/proc`, `ps`, PowerShell |
 | `symlinkSync` | **EPERM for normal Windows users** | Symlink → junction → directory copy |
 
