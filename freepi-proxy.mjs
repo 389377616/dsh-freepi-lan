@@ -18,7 +18,7 @@ const HOST = process.env.FREEPI_PROXY_HOST || '0.0.0.0'
 const STORE = process.env.FREEPI_PROXY_STORE || fileURLToPath(new URL('./sessions.json', import.meta.url))
 const upstream = new URL(UPSTREAM)
 const logOn = process.env.FREEPI_PROXY_LOG !== '0'
-const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors *"
+const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors http: https: dsh-app:"
 
 let sessions = {}
 try {

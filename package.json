@@ -1,6 +1,6 @@
 {
   "name": "dsh-freepi-lan",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "description": "让 FreePi 横幅在局域网地址下也能显示，并跨设备同步登录与额度角标。全平台通用。",
   "type": "module",

@@ -8,6 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 --- 
 
+## 0.3.3 — 2026-12-09
+
+### 修复 · Fixed
+
+**修复桌面客户端（`dsh-app://`）安装后横幅消失、模型调用报 503。** 反代此前把上游 CSP 改写为 `frame-ancestors *`，但 Chromium 的 `*` 只匹配网络 scheme（http/https/ws/wss），不匹配 `dsh-app:` 这类自定义 scheme，导致桌面窗口（宿主 scheme 为 `dsh-app://`）嵌入 `http://127.0.0.1:8788/` 横幅时被 CSP 拦截（`Framing ... violates frame-ancestors *`）。横幅 iframe 加载失败 → FreePi 认为没有可见 frame → 模型调用全部被拒（503 / "Open this session ... retry"）。现已把 CSP 改为显式列 scheme：`frame-ancestors http: https: dsh-app:`，局域网 http 宿主、手机 App、Windows/macOS 桌面客户端全部放行。
+
+Fixed the banner disappearing and model calls returning 503 on desktop clients (`dsh-app://`). The reverse proxy used to rewrite the upstream CSP to `frame-ancestors *`, but Chromium's `*` only matches network schemes (http/https/ws/wss), not custom schemes like `dsh-app:`. Embedding the `http://127.0.0.1:8788/` banner inside the desktop window (host scheme `dsh-app://`) was therefore blocked by CSP (`Framing ... violates frame-ancestors *`). With the banner iframe failing to load, FreePi considered no frame visible and rejected every model call (503 / "Open this session ... retry"). The CSP now explicitly lists schemes: `frame-ancestors http: https: dsh-app:` — LAN http hosts, the phone app and Windows/macOS desktop clients are all allowed again.
+
+---
+
 ## 0.3.2 — 2026-12-09
 
 ### 修复 · Fixed
