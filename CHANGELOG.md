@@ -8,6 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 --- 
 
+## 0.3.2 — 2026-12-09
+
+### 修复 · Fixed
+
+**修复插件加载失败导致隐藏横幅不生效。** 上一版的 `package.json` 声明了 `exports` 却缺根入口 `"."`，Node 按 `exports` 解析时 `import("dsh-freepi-lan")` 报 `ERR_PACKAGE_PATH_NOT_EXPORTED`，引擎启动时整个插件加载失败，浏览器半身（`client.js`）没进宿主页渲染链，所以登录后横幅没有自动折叠。现已补上 `"exports": { ".": "./index.js", "./client": "./client.js" }`，客户端模块恢复正常加载，"登录后自动隐藏横幅"即时生效。
+
+Fixed the plugin failing to load so the banner did not hide. The previous `package.json` declared `exports` without a root `"."` entry; Node's `exports` resolution made `import("dsh-freepi-lan")` throw `ERR_PACKAGE_PATH_NOT_EXPORTED`, the whole plugin failed to import at engine boot, and the browser half (`client.js`) never entered the host render chain — so the banner stayed visible after sign-in. `exports` now includes `".": "./index.js"` together with `"./client": "./client.js"`; the client module loads again and "hide banner on web when signed in" works.
+
+---
+
 ## 0.3.1 — 2026-12-09
 
 ### 新增 · Added
