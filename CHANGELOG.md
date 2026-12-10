@@ -8,6 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.3.6 — 2026-12-11
+
+### 修复 · Fixed
+
+**修复浮动额度角标完全不显示、切走后不消失的两个问题。** 0.3.5 的点击检测猜错了 dsh 模型选择器的 DOM 结构；「最后一次模型调用」判据拦不住「切走」；槽位投影又实测有两个坑——`next` 在启动时残留陈旧值（闪 1-2 秒），投影「已定义但空」时整个跳过显示，且槽位组件在本机渲染不出来。最终方案回归 badge.js 验证过的纯 DOM 注入模式：浏览器半身观察到选择器 trigger 里的 `span[data-model-id]` 变成 FreePi 模型（provider id 为 `freepi`，官方插件源码确认；或模型 id 命中 FreePi 目录——实测目录 id 为 `particle`、`deepseek-v4.1-flash`、`glm-5.3-flash`，均不含 freepi 字样）时，把「FreePi 剩余 N%」胶囊直接插到该对话窗口的选择器按钮旁边；切到其他模型即移除。MutationObserver 监听属性变化即时刷新、2 秒兜底轮询，多对话窗口各一枚。样式为透明底彩色描边胶囊（绿/橙/红随余量），跟随页面文字主题。额度数据仍走 `/freepi-lan/quota`（60 秒轮询），浏览器不接触令牌。
+
+Fixed two bugs in the floating quota badge: it never showed (0.3.5's click detection guessed the dsh model picker's DOM and never fired), and it never hid after switching (the "last call" signal only updates when a call passes the proxy). A slot-projection attempt then hit实测 pitfalls — `next` lingers stale at startup, a defined-but-empty projection silently disables display, and slot components don't render in this environment. The final design returns to the pure DOM-injection pattern badge.js already proved: the browser half watches the picker trigger's `span[data-model-id]` (structure confirmed from dsh's source); when it becomes a FreePi model (provider id `freepi`, confirmed from the official plugin's source, or a model id in the FreePi catalog — the real ids are `particle`, `deepseek-v4.1-flash`, `glm-5.3-flash`, none containing "freepi"), it injects a "FreePi N% left" pill right next to that conversation's picker button; switching away removes it. A MutationObserver refreshes on attribute changes with a 2s poll fallback, one pill per conversation window. The pill is transparent with a colored outline (green/orange/red by remaining quota) that follows the page's text theme. Quota data still flows through `/freepi-lan/quota` (60s polling); the browser never touches the token.
+
+---
+
 ## 0.3.5 — 2026-12-11
 
 ### 优化 · Improved

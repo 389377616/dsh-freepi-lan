@@ -190,6 +190,21 @@ const readBody = (req) =>
     req.on('error', () => resolve(null))
   })
 
+// ── 最后使用的模型（供浮动角标判断显示时机） ─────────────────────────
+// 浏览器半边不猜选择器 DOM，直接看「最近一次模型调用是谁」：
+// 用了 freepi 模型 → 显示额度角标；切到其他 provider 并发起调用 → 隐藏。
+// 状态写小文件，host 半边（index.js 的同源路由）读它返回给页面。
+const STATE_FILE = process.env.FREEPI_STATE_FILE || fileURLToPath(new URL('./state.json', import.meta.url))
+function recordModel(url, body) {
+  try {
+    if (!url.pathname.startsWith('/v1/') || !body) return
+    const model = JSON.parse(body.toString('utf8')).model
+    if (typeof model === 'string' && model) {
+      writeFileSync(STATE_FILE, JSON.stringify({ model, at: Date.now() }), FILE_MODE)
+    }
+  } catch { /* 解析失败不影响转发 */ }
+}
+
 const BADGE_PATH = '/__fp-badge.js'
 const badgeJs = (() => {
   try { return readFileSync(new URL('./badge.js', import.meta.url), 'utf8') } catch { return '' }
@@ -224,6 +239,7 @@ const server = http.createServer(async (req, res) => {
   }
 
   const body = await readBody(req)
+  recordModel(url, body)
 
   // 会话同步：这几个接口的请求体里有 install_id，头里有 Bearer 令牌。
   if (body && /^\/dsh\/frame\/(beat|claim|signout)$/.test(url.pathname)) {

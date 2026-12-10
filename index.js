@@ -171,6 +171,24 @@ export function apply(ctx, config = {}) {
         }
       }
       web.effect(() => web.webServer.register({
+        kind: 'exact', path: '/freepi-lan/state',
+        resource: async (request, peer) => {
+          const refused = peer === undefined ? web.connection.requestRejection(request) : undefined
+          if (refused !== undefined) return new Response(null, { status: refused, headers: { 'cache-control': 'no-store' } })
+          // 反代记录的「最后一次模型调用」：浮动角标据此判断显示时机
+          try {
+            const state = JSON.parse(readFileSync(join(HERE, 'state.json'), 'utf8'))
+            return new Response(JSON.stringify({ model: state.model ?? null, at: state.at ?? 0 }), {
+              headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+            })
+          } catch {
+            return new Response(JSON.stringify({ model: null, at: 0 }), {
+              headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+            })
+          }
+        },
+      }), 'freepi-lan: state route')
+      web.effect(() => web.webServer.register({
         kind: 'exact', path: '/freepi-lan/models',
         resource: async (request, peer) => {
           const refused = peer === undefined ? web.connection.requestRejection(request) : undefined

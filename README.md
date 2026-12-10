@@ -124,13 +124,14 @@ ipconfig     # Windows
 
 ## 装完是什么样
 
-横幅右侧账号区会多一个额度角标：
+登录后横幅自动折叠（跟页面记忆，第二次起不闪）。FreePi 额度改在**模型选择器旁边**
+显示：选中 FreePi 模型时，选择器左边出现一枚胶囊，鼠标悬停能看到推算明细：
 
 ```
-alice 剩余 83% · Buy credits · Sign out
+FreePi 剩余 83%
 ```
 
-鼠标悬停能看到推算明细：
+悬停明细：
 
 ```
 总额 6000 credits / $0.4500
@@ -141,7 +142,8 @@ alice 剩余 83% · Buy credits · Sign out
 08:00 重置
 ```
 
-低于 30% 变橙色，低于 10% 显示「即将用尽」，用完显示「已余额不足」，颜色转红。
+剩余高于 30% 绿色描边，低于 30% 橙色，低于 10% 红色；切到其他模型即消失。
+横幅折叠前，横幅右侧账号区也会显示一枚同款角标（`badge.js` 注入横幅页面）。
 
 ## 额度是怎么算的
 
@@ -161,13 +163,15 @@ alice 剩余 83% · Buy credits · Sign out
 `spent_usd_today` 只记了 `$0.0000099`，按 token 折算应该是 `$0.0766`，**差 7700 倍**。
 只看结算值会一直卡在 99.998%。角标带 `≈` 就是提醒这是推算值，不是账单。
 
-## 三个组成部分
+## 组成部分
 
 | 文件 | 干什么 |
 |---|---|
-| `freepi-proxy.mjs` | 反代本体。改写 CSP、注入会话、注入角标脚本 |
+| `freepi-proxy.mjs` | 反代本体。改写 CSP、注入会话、注入角标脚本；转发 `/v1/` 前把 model 字段记到 state.json |
 | `guard.mjs` | 后台守护。反代掉了 15 秒内重拉；profile 配置被改 5 秒内修回 |
 | `badge.js` | 注入到横幅页面的角标脚本，在浏览器里跑 |
+| `index.js` | 插件 host 半边。注册同源路由 `/freepi-lan/state`、`/freepi-lan/models`、`/freepi-lan/quota`（会话令牌不出服务器） |
+| `client.js` | 浏览器半身。折叠横幅 + 纯 DOM 注入额度胶囊（模型选择器旁边） |
 
 支撑模块：
 
@@ -226,7 +230,7 @@ alice 剩余 83% · Buy credits · Sign out
 | 横幅报「拒绝了我们的连接请求」 | 反代没起来 | 看 `$DSH_HOME/logs/freepi-lan-guard.log` |
 | 角标不显示 | 没登录 | 在横幅里登录一次 |
 | 角标显示「额度未知」 | `/me/stats` 没返回全 | 看 `freepi-lan.log` 里 `frame html` 那行 |
-| 局域网打不开 | 只监听 127.0.0.1 | 加 `--host 0.0.0.0` |
+| 局域网打不开 | dsh web 只监听 127.0.0.1 | 装 `@xiazhi88/dshgo`（`--host 0.0.0.0` 会被直接拒绝） |
 | 局域网能开但横幅空白 | 3081 被防火墙拦 | 放行私有网络 |
 | 改了 `badge.js` 没生效 | 反代把脚本缓存在内存里了 | 杀掉 `freepi-proxy.mjs`，守护 15 秒内重拉 |
 | 装了插件不加载 | 没重启引擎 | 重启 dsh |
@@ -237,10 +241,14 @@ alice 剩余 83% · Buy credits · Sign out
 上游的「横幅在线」状态在每次调用时必然新鲜——隐藏横幅和 freepi auto 模型可用不再互斥。
 profile 自己的 patch 层应用更晚、优先级更高，需要直连上游时在那里覆盖即可。
 
-从 0.3.5 起，隐藏横幅后 FreePi 额度改用**浮动角标**显示，且只在选中 FreePi 模型时出现：
-host 半边注册同源路由 `/freepi-lan/models` 与 `/freepi-lan/quota`（令牌不出服务器），
-浏览器半边在点中 FreePi 模型时在页面右下角显示「FreePi 剩余 N%」，切到其他模型即隐藏。
-悬停看推算明细，60 秒轮询，低于 30% 变橙、低于 10% 变红。
+从 0.3.6 起，隐藏横幅后 FreePi 额度改在**模型选择器旁边**显示，且只在选中 FreePi
+模型时出现：浏览器半身观察到选择器 trigger 里的 `span[data-model-id]` 变成 FreePi
+模型（provider id 为 `freepi`，或模型 id 命中 FreePi 目录——实测目录 id 为
+`particle`、`deepseek-v4.1-flash`、`glm-5.3-flash`，均不含 freepi 字样）时，
+把「FreePi 剩余 N%」胶囊直接插到该对话窗口的选择器按钮旁边，切走即移除。
+MutationObserver 监听属性变化即时刷新、2 秒兜底轮询，多对话窗口各一枚。样式是
+透明底彩色描边胶囊（剩余 >30% 绿、≤30% 橙、≤10% 红），跟随页面文字主题。
+额度数据走同源路由 `/freepi-lan/quota`（60 秒轮询，令牌不出服务器），悬停看推算明细。
 
 日志位置会自动选，顺序是 `FREEPI_LOG_DIR` → `$DSH_HOME/logs` → 系统临时目录 → 插件目录，
 第一个能写的就用。启动时日志第一行会打印实际用的路径。
