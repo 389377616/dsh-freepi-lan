@@ -6,7 +6,17 @@ All notable changes to `dsh-freepi-lan`, in Chinese and English.
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 Versioning follows [Semantic Versioning](https://semver.org/).
 
---- 
+---
+
+## 0.3.4 — 2026-12-11
+
+### 修复 · Fixed
+
+**修复隐藏横幅后 freepi auto 模型调用被上游拒绝（"Keep the Freepi bar above the composer in view"）。** 上游只在该 install 的横幅「在线状态新鲜」时放行模型调用：claim + beat 心跳维持一个很窄的过期窗口，3 秒一拍实测约 1/3 的调用会踩空。隐藏横幅后浏览器自己的心跳停止，只剩反代影子循环在 3 秒节奏上漂；而官方插件的模型调用默认直连上游，反代里现成的 JIT 心跳（模型调用到达时先补一拍再转发）从未被触发，于是调用随机落进空窗被拒。本插件自己的 patch 层现在把官方插件的 `gateway` 指到反代（默认 `http://127.0.0.1:8788`，`FREEPI_GATEWAY` / `FREEPI_PROXY_PORT` 可覆盖），每次模型调用前自动补拍，隐藏横幅与模型可用不再互斥。profile 自己的 patch 层应用更晚、优先级更高，需要直连上游时可覆盖此值。
+
+Fixed model calls being rejected by the upstream ("Keep the Freepi bar above the composer in view") after the banner was hidden. The upstream only serves model calls while the install's bar "online state" is fresh: claim + beat heartbeats keep a very narrow expiry window, and a 3-second cadence missed it about 1 call in 3. Hiding the banner stops the browser's own heartbeats, leaving only the proxy's shadow loop drifting on the 3-second cadence; the official plugin calls the upstream directly, so the JIT heartbeat the proxy already had (one fresh beat before forwarding each model call) never ran, and calls randomly landed in the empty window and were refused. The plugin's own patch layer now points the official plugin's `gateway` at the proxy (default `http://127.0.0.1:8788`, overridable via `FREEPI_GATEWAY` / `FREEPI_PROXY_PORT`), so every model call is preceded by a fresh beat and hiding the banner no longer costs model availability. A profile's own patch layer is applied later and wins, so direct upstream calls remain possible by overriding this value.
+
+---
 
 ## 0.3.3 — 2026-12-09
 

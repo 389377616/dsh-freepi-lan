@@ -230,6 +230,12 @@ alice 剩余 83% · Buy credits · Sign out
 | 局域网能开但横幅空白 | 3081 被防火墙拦 | 放行私有网络 |
 | 改了 `badge.js` 没生效 | 反代把脚本缓存在内存里了 | 杀掉 `freepi-proxy.mjs`，守护 15 秒内重拉 |
 | 装了插件不加载 | 没重启引擎 | 重启 dsh |
+| 隐藏横幅后模型调用报「Keep the Freepi bar in view」 | 0.3.4 之前的版本没有 gateway 覆盖 | 升级到 0.3.4+ |
+
+从 0.3.4 起，本插件会把官方插件的模型调用改走反代（`gateway: http://127.0.0.1:8788`，
+`FREEPI_GATEWAY` / `FREEPI_PROXY_PORT` 可覆盖）。反代转发前先补一拍 JIT 心跳，
+上游的「横幅在线」状态在每次调用时必然新鲜——隐藏横幅和 freepi auto 模型可用不再互斥。
+profile 自己的 patch 层应用更晚、优先级更高，需要直连上游时在那里覆盖即可。
 
 日志位置会自动选，顺序是 `FREEPI_LOG_DIR` → `$DSH_HOME/logs` → 系统临时目录 → 插件目录，
 第一个能写的就用。启动时日志第一行会打印实际用的路径。
