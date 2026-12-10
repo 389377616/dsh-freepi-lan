@@ -149,8 +149,7 @@ Hover breakdown:
 ```
 
 Green outline above 30%, amber below 30%, red below 10%; the pill disappears the moment
-you switch to another model. Before the banner is collapsed, the banner's account row
-also shows a badge (injected by `badge.js` into the banner page).
+you switch to another model.
 
 ## How the quota is derived
 
