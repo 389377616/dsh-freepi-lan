@@ -2,8 +2,10 @@
 
 ## 版本
 
-- **v0.3.6 已本地验证通过，待推送 GitHub**（用户 2026-12-11 确认「好了，没有问题了，可以推送了」）
-- 推送内容：main 分支提交 + tag `v0.3.6` + Release（gh-push.mjs 三件套）
+- **v0.3.6 已推送 GitHub**（main 提交 + tag `v0.3.6` + Release，2026-12-11）
+  - 主提交：`feat: 额度胶囊改为模型选择器旁边的纯 DOM 注入（v0.3.6），新增 AGENTS/DECISIONS/PROJECT_STATE/TASKS 文档`
+  - 后续文档提交：`docs: README.en.md 同步 v0.3.6 额度胶囊描述与组件清单`
+  - Release: https://github.com/389377616/dsh-freepi-lan/releases/tag/v0.3.6
 
 ## v0.3.6 最终形态
 
@@ -20,5 +22,7 @@
 
 ## 待办
 
-- [ ] 推送 v0.3.6（main + tag + Release）
-- [ ] 无其他需求（用户 2026-12-11 表示「现在应该没啥需求了」）
+- [x] 推送 v0.3.6（main + tag + Release）
+- [x] 文档四件套（AGENTS/DECISIONS/PROJECT_STATE/TASKS）建立并推送
+- [x] README / README.en.md 按 v0.3.6 现状重写
+- 无其他需求（用户 2026-12-11 表示「现在应该没啥需求了」）
