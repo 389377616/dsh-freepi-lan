@@ -13,7 +13,7 @@ import { spawn } from 'node:child_process'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { IS_WIN, PAIRING_LOG, PIDFILE, PROXY_LOG } from './paths.mjs'
+import { IS_WIN, PAIRING_LOG, PIDFILE, PROXY_LOG, SESSION_STORE } from './paths.mjs'
 import { pidMatches } from './proc.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -136,8 +136,57 @@ export function apply(ctx, config = {}) {
     startGuard(port, logPath)
   } catch { /* 反代起不来也不该拖垮引擎 */ }
 
-  ctx.inject(['webServer'], (web) => {
+  ctx.inject(['webServer', 'connection'], (web) => {
     try {
+      // 同源额度路由：宿主页面直接 fetch /freepi-lan/quota 与 /freepi-lan/models，
+      // 反代用 sessions.json 里的会话令牌替它问上游，浏览器不接触令牌，也无跨域问题。
+      const UPSTREAM = String(process.env.FREEPI_UPSTREAM || 'https://api.freepi.ai').replace(/\/+$/, '')
+      const relay = async (upstreamPath) => {
+        let sessions = {}
+        try { sessions = JSON.parse(readFileSync(SESSION_STORE, 'utf8')) } catch { /* 还没登录 */ }
+        const entry = Object.entries(sessions).find(([, s]) => s?.token)
+        if (!entry) {
+          return new Response(JSON.stringify({ ok: false, error: 'not-signed-in' }), {
+            status: 401, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+          })
+        }
+        const [, session] = entry
+        try {
+          const res = await fetch(UPSTREAM + upstreamPath, {
+            headers: {
+              authorization: `Bearer ${session.token}`,
+              'x-freepi-client': 'dsh',
+              'x-freepi-client-version': '0.1.0-beta.3',
+            },
+          })
+          const body = await res.json().catch(() => ({}))
+          return new Response(JSON.stringify(body), {
+            status: res.status,
+            headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+          })
+        } catch {
+          return new Response(JSON.stringify({ ok: false, error: 'upstream-unreachable' }), {
+            status: 502, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+          })
+        }
+      }
+      web.effect(() => web.webServer.register({
+        kind: 'exact', path: '/freepi-lan/models',
+        resource: async (request, peer) => {
+          const refused = peer === undefined ? web.connection.requestRejection(request) : undefined
+          if (refused !== undefined) return new Response(null, { status: refused, headers: { 'cache-control': 'no-store' } })
+          return relay('/client-version')
+        },
+      }), 'freepi-lan: models route')
+      web.effect(() => web.webServer.register({
+        kind: 'exact', path: '/freepi-lan/quota',
+        resource: async (request, peer) => {
+          const refused = peer === undefined ? web.connection.requestRejection(request) : undefined
+          if (refused !== undefined) return new Response(null, { status: refused, headers: { 'cache-control': 'no-store' } })
+          return relay('/me/stats')
+        },
+      }), 'freepi-lan: quota route')
+
       // FreePi 插件在它自己的 apply 里注册路由，先后顺序不保证，所以轮询到它出现为止。
       const timer = setInterval(() => {
         try {

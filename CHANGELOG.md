@@ -8,6 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.3.5 — 2026-12-11
+
+### 优化 · Improved
+
+**横幅隐藏后 FreePi 额度改用浮动角标显示，且只在选中 FreePi 模型时出现。** 之前额度信息随横幅一起消失，用户完全失去余量感知；现在插件 host 半边注册两个同源路由 `/freepi-lan/models`（模型目录）与 `/freepi-lan/quota`（额度数据），用反代存的会话令牌替浏览器问上游，浏览器不接触令牌也无跨域问题。浏览器半身监听页面点击：点中 FreePi 模型（目录匹配或含 freepi 字样）即在右下角显示「FreePi 剩余 N%」浮动角标（悬停展开推算明细，低于 30% 变橙、低于 10% 变红，60 秒轮询），切到其他模型选项即隐藏。横幅本身仍按登录态自动折叠，行为不变。
+
+Quota now shows as a floating badge after the banner is hidden, and only while a FreePi model is selected. Previously the quota disappeared with the banner, leaving no visibility of the remaining allowance. The plugin's host half now registers two same-origin routes — `/freepi-lan/models` (model catalog) and `/freepi-lan/quota` (quota data) — and relays upstream requests with the session token the proxy stores, so the browser never touches the token and there is no cross-origin issue. The browser half listens for page clicks: clicking a FreePi model (matched against the catalog or containing "freepi") shows a floating "FreePi N% left" badge at the bottom-right (hover for the derivation details, orange below 30%, red below 10%, polled every 60s); clicking another model option hides it. The banner itself still auto-collapses on sign-in, unchanged.
+
+---
+
 ## 0.3.4 — 2026-12-11
 
 ### 修复 · Fixed
