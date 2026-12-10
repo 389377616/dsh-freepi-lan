@@ -129,13 +129,15 @@ Other devices go to `http://<that-ip>:3081`.
 
 ## What you get
 
-A quota badge next to the account row in the banner:
+After sign-in the banner auto-collapses (remembered across page loads). FreePi quota is shown
+as a pill **next to the model picker**: while a FreePi model is selected, a pill appears to
+the left of the picker — hover it for the full breakdown:
 
 ```
-alice 剩余 83% · Buy credits · Sign out
+FreePi 剩余 83%
 ```
 
-Hover it for the full breakdown:
+Hover breakdown:
 
 ```
 总额 6000 credits / $0.4500
@@ -146,8 +148,9 @@ Hover it for the full breakdown:
 08:00 重置
 ```
 
-Below 30% it turns amber, below 10% it says "即将用尽", and at zero it shows "已余额不足" in red.
-The browser tab title becomes `FreePi 83%` so you can see it from another tab.
+Green outline above 30%, amber below 30%, red below 10%; the pill disappears the moment
+you switch to another model. Before the banner is collapsed, the banner's account row
+also shows a badge (injected by `badge.js` into the banner page).
 
 ## How the quota is derived
 
@@ -172,9 +175,11 @@ The `≈` in the badge is a reminder that this is an estimate, not an invoice.
 
 | File | Role |
 |---|---|
-| `freepi-proxy.mjs` | The proxy. Rewrites CSP, injects the session, serves the badge script |
+| `freepi-proxy.mjs` | The proxy. Rewrites CSP, injects the session, serves the badge script; records the model field to state.json before forwarding `/v1/` |
 | `guard.mjs` | Background watchdog. Relaunches the proxy within 15s; repairs profile config within 5s |
 | `badge.js` | The quota badge, runs in the browser inside the banner |
+| `index.js` | Plugin host half. Serves same-origin routes `/freepi-lan/state`, `/freepi-lan/models`, `/freepi-lan/quota` (the session token never leaves the server) |
+| `client.js` | Browser half. Collapses the banner + pure-DOM quota pill next to the model picker |
 
 Supporting modules:
 
