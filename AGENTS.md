@@ -3,7 +3,6 @@
 ## 仓库与推送
 
 - GitHub 仓库：`389377616/dsh-freepi-lan`（公开。安装地址见 README）
-- 推送走 Node + GitHub REST API（本机 git CLI 被 TLS 拦截），凭据用 classic PAT（contents 写权限），
   不落 git 历史。**推送前必须：本地验证通过 + 用户明确确认**（v0.3.5 推送过早是教训）
 - 提交信息风格参考 CHANGELOG 既有版本：中文为主、描述清楚改了什么
 
