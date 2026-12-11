@@ -8,6 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.3.8 — 2026-12-11
+
+### 修复 · Fixed
+
+**修复「装上插件、重启引擎后 guard 仍不自起、8788 反代缺位」的问题。** 0.3.7 的 guardAlive 端口探测只解决「误判在岗」，没解决「apply 一次性 spawn 在个别环境（proot 多 UID、市场重装后引擎状态）里根本没执行或执行失败」——引擎重启多次 guard 依然不出现，横幅报「拒绝连接」。现在 apply 进入时写 guard 日志留痕（排障可查），并挂 60 秒自愈心跳：每分钟确认 guard 在岗（guardAlive 已含端口探测），不在就拉起，与 dsh-model-autostart 同款模式。保证「装上、重启引擎，8788 必然起来」，不依赖一次性 spawn 的运气；市场安装路径（不跑 install.mjs）也被引擎启动自愈覆盖。
+
+Fixed "guard still not spawned after installing the plugin and restarting the engine, leaving the 8788 proxy absent". 0.3.7's guardAlive port probe only fixed "falsely reporting alive" — it did not fix "the one-shot spawn in apply never runs or fails in some environments (proot multi-UID, odd engine state after a market reinstall)": guard never appeared across multiple engine restarts and the banner reported "refused connection". apply now writes a guard-log trace when entered (diagnosable), and runs a 60-second self-heartbeat: every minute it confirms the guard is on duty (guardAlive includes the port probe) and relaunches it if not — the same pattern as dsh-model-autostart. This guarantees "install, restart the engine, and 8788 is up" without relying on the luck of a one-shot spawn; the market-install path (which never runs install.mjs) is now covered by the engine-startup self-heal too.
+
+---
+
 ## 0.3.7 — 2026-12-11
 
 ### 修复 · Fixed

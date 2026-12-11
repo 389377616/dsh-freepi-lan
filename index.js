@@ -144,9 +144,19 @@ export async function apply(ctx, config = {}) {
   const port = Number(config.port ?? 8788)
   const logPath = String(config.log ?? PROXY_LOG)
 
+  // 进入痕迹：apply 到底执行没有，引擎日志里一查便知（排障用）
+  try { appendFileSync(GUARD_LOG, `${new Date().toISOString()} apply entered (pid=${process.pid})\n`) } catch { /* 写不进就算了 */ }
+
   try {
     await startGuard(port, logPath)
   } catch { /* 反代起不来也不该拖垮引擎 */ }
+
+  // 自愈心跳：apply 一次性 spawn 在个别环境（proot 多 UID、市场重装后引擎状态
+  // 怪异）里不可靠 —— 每 60 秒确认 guard 在岗（guardAlive 已含端口探测），
+  // 不在就拉起。保证「装上、重启引擎，8788 必然起来」，不依赖一次性 spawn 的运气。
+  const hb = setInterval(() => { startGuard(port, logPath).catch(() => {}) }, 60000)
+  hb.unref?.()
+  try { ctx.effect?.(() => () => clearInterval(hb), 'freepi-lan: guard heartbeat') } catch { /* 无 effect 就算了 */ }
 
   ctx.inject(['webServer', 'connection'], (web) => {
     try {
