@@ -1,11 +1,13 @@
 // dsh-freepi-lan 守护进程（全平台通用）
 //
-// 两件事，都不需要重启引擎：
+// 三件事，都不需要重启引擎：
 //  1. 反代看门狗：每 15 秒确认 8788 还活着，掉了立刻拉起。
 //  2. 配置守卫：每 5 秒检查 profile 配置里 dsh-freepi-lan 还在不在。
 //     插件市场卸载/重装 FreePi 会重写 profile/package.json 的 bundles 和 dependencies，
 //     顺带把本插件挤掉，还可能被 pnpm 清掉 node_modules 连接。少了任何一样，
 //     下次引擎启动横幅就没了 —— 这里发现就按原样补回去。
+//  3. 用户主动卸载识别：插件管理器卸载会写补丁层 disabled: true，
+//     一旦观察到就停止一切自愈并安静退出，把控制权还给卸载器（v0.3.9）。
 //
 // 由 index.js 在引擎启动时 detached 拉起；引擎重启不影响本进程继续守着。
 import { spawn } from 'node:child_process'
@@ -27,9 +29,13 @@ const HOST = process.env.FREEPI_PROXY_HOST || '0.0.0.0'
 const LOG = process.env.FREEPI_PROXY_LOG || PROXY_LOG
 
 const PKG = 'dsh-freepi-lan'
+const ROW_ID = 'freepi-lan'
 const PROFILE_DIR = profileDir()
 const PROFILE_PKG = join(PROFILE_DIR, 'package.json')
+const PROFILE_PATCH = join(PROFILE_DIR, 'cordis.patch.yml')
+const APP_PATCH = '/etc/dsh-app/dsh-web.patch.yml'
 const LINK = join(PROFILE_DIR, 'node_modules', PKG)
+const TOMBSTONE = join(HERE, '.uninstall-requested')
 
 // Windows 忽略 mode；其它平台用 0600/0644 收一下权限
 const MODE_FILE = IS_WIN ? undefined : { mode: 0o644 }
@@ -49,6 +55,8 @@ function log(line) {
 
 /* ── 1. 反代看门狗 ───────────────────────────────────────── */
 
+let proxyChild = null // 反代子进程句柄（卸载时随 guard 一起结束）
+
 function launchProxy() {
   let fd = 'ignore'
   try { fd = openSync(LOG, 'a') } catch { /* 无日志也能跑 */ }
@@ -59,9 +67,62 @@ function launchProxy() {
     stdio: ['ignore', fd, fd],
     env: { ...process.env, FREEPI_PROXY_HOST: HOST, FREEPI_PROXY_PORT: String(PORT) },
   })
+  proxyChild = child
   child.on('error', (e) => log(`反代启动失败：${e.message}`))
+  child.on('exit', (code) => {
+    if (uninstallObserved()) return // 用户卸载了，反代随 guard 一起走
+    log(`反代退出（code=${code}），15 秒内重拉`)
+  })
   child.unref()
   if (typeof fd === 'number') try { closeSync(fd) } catch { /* 子进程已持有 */ }
+}
+
+/* ── 用户主动卸载识别 ─────────────────────────────────────── */
+
+/**
+ * 用户主动卸载时插件管理器会写 `disabled: true`（dsh-plugin-manager 的
+ * disableBundle 路径），并删 node_modules 连接、移除 bundles/dependencies 注册。
+ * 配置守卫分不清「市场误删」和「用户卸载」，会把卸载当故障修回去 ——
+ * 卸载永远卸不干净。这里把 disabled 标记当用户意图信号：
+ * 一旦观察到，guard 停止一切自愈（配置/连接/反代），安静退出，把控制权还给卸载器。
+ */
+let uninstallSeen = null // null=未观察到；true=已确认卸载；false=曾观察到但用户已重装
+
+function rowDisabledIn(text) {
+  const blockRe = new RegExp(`- id: ${ROW_ID}\\n(?:.*\\n)*?[ \\t]+disabled: true`, 'm')
+  return blockRe.test(text)
+}
+
+function uninstallObserved() {
+  if (uninstallSeen === true) return true
+  const sources = []
+  try { sources.push(readFileSync(PROFILE_PATCH, 'utf8')) } catch {}
+  try { sources.push(readFileSync(APP_PATCH, 'utf8')) } catch {}
+  if (sources.some(rowDisabledIn)) {
+    uninstallSeen = true
+    return true
+  }
+  return false
+}
+
+/** 用户重装后（注册恢复且行不再 disabled）清除意图标记，让自愈恢复。 */
+function refreshUninstallState() {
+  if (uninstallSeen !== true) return
+  let patch
+  try { patch = readFileSync(PROFILE_PATCH, 'utf8') } catch { return }
+  if (!rowDisabledIn(patch)) {
+    uninstallSeen = false
+    try { unlinkSync(TOMBSTONE) } catch {}
+    log('卸载标记已清除（用户重装），自愈恢复正常')
+  }
+}
+
+/** 观察到卸载：写墓碑、停反代、退出进程，把控制权还给卸载器。 */
+async function exitForUninstall() {
+  try { writeFileSync(TOMBSTONE, `${new Date().toISOString()} guard 观察到卸载，已退出\n`, MODE_FILE) } catch {}
+  log('检测到用户主动卸载（补丁层 disabled 标记）：自愈全部停止，反代随 guard 结束，guard 退出')
+  try { proxyChild?.kill('SIGTERM') } catch { /* 反代可能已退 */ }
+  try { process.kill(process.pid, 'SIGTERM') } catch { process.exit(0) }
 }
 
 /* ── 2. profile 配置守卫 ─────────────────────────────────── */
@@ -79,6 +140,7 @@ function writeJsonAtomic(path, value) {
  * 找不到就追加到末尾。dependencies 用 link: 指回插件目录。
  */
 function healProfilePackage() {
+  if (uninstallObserved()) return // 用户卸载中，不修配置
   let raw
   try { raw = readFileSync(PROFILE_PKG, 'utf8') } catch { return }
   let doc
@@ -130,6 +192,7 @@ function healProfilePackage() {
  * 三条路都失败才算真失败，日志里写清楚卡在哪一步。
  */
 function healLink() {
+  if (uninstallObserved()) return // 用户卸载中，不重建连接
   try {
     const st = lstatSync(LINK)
     if (st.isSymbolicLink() || st.isDirectory()) return // 目录形态也算可用
@@ -174,10 +237,14 @@ async function main() {
   if (!(await portOpen(PORT))) launchProxy()
 
   setInterval(async () => {
-    try { if (!(await portOpen(PORT))) { log('反代掉了，重新拉起'); launchProxy() } } catch { /* 下一轮 */ }
+    try {
+      if (uninstallObserved()) { await exitForUninstall() }
+      if (!(await portOpen(PORT))) { log('反代掉了，重新拉起'); launchProxy() }
+    } catch { /* 下一轮 */ }
   }, 15000)
 
   setInterval(() => {
+    try { refreshUninstallState() } catch { /* 忽略 */ }
     try { healProfilePackage() } catch { /* 忽略 */ }
     try { healLink() } catch { /* 忽略 */ }
   }, 5000)
@@ -185,6 +252,11 @@ async function main() {
   // 启动时先修一次
   healProfilePackage()
   healLink()
+
+  // 启动自检：用户已卸载（补丁层 disabled 标记）→ 停止自愈并退出，把控制权还给卸载器
+  if (uninstallObserved()) {
+    await exitForUninstall()
+  }
 
   if (!existsSync(PROFILE_PKG)) {
     log(`提示：${PROFILE_PKG} 还不存在，等引擎首次启动生成后会自动补配置`)

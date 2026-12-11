@@ -8,6 +8,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.3.9 — 2026-12-11
+
+### 修复 · Fixed
+
+**修复「卸载卸不掉」：guard 把用户主动卸载当故障修回去。** 插件管理器卸载会写补丁层 `disabled: true` 并删注册/连接，guard 配置守卫分不清「市场误删」和「用户卸载」，每 5 秒把注册补回去，卸载永远卸不干净、还要等半天。现在 guard 把补丁层 disabled 标记当用户意图信号：一旦观察到，停止一切自愈（配置/连接/反代），安静退出，把控制权还给卸载器；用户重装后（注册恢复、行不再 disabled）自动清除标记，自愈恢复正常。卸载从此一键完成，无需手动干预。
+
+Fixed "uninstall never completes": the guard treated a user's uninstall as a fault and kept restoring registration. The plugin manager's uninstall path writes `disabled: true` to the patch layer and removes registration/link; the guard could not distinguish "market misdelete" from "user uninstall" and restored registration every 5 seconds. The guard now treats the patch-layer disabled marker as user intent: once observed it stops all self-healing (config/link/proxy), exits quietly, and leaves control to the uninstaller; reinstalling (registration restored, row no longer disabled) clears the marker and self-healing resumes. Uninstall is now one click.
+
+---
 ## 0.3.8 — 2026-12-11
 
 ### 修复 · Fixed
