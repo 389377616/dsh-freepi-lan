@@ -8,6 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.3.7 — 2026-12-11
+
+### 修复 · Fixed
+
+**修复守护进程判活误判导致反代静默消失、横幅报「拒绝我们的连接请求」的问题。** 旧版 `guardAlive` 只靠「PID 文件里的 pid 存活 + 命令行含 guard.mjs」判活：Android/proot 多 UID 环境下引擎进程读不到守护进程的 `/proc/<pid>/cmdline`，`pidMatches` 退化成「pid 活着就算在岗」——旧守护退出后 pid 被复用，就永久误报在岗，`startGuard` 直接跳过，反代静默消失，横幅 iframe 直连 8788 报「拒绝连接」且登录广播永远不来、横幅不隐藏。现在判活加端口探测兜底：8788 能连上才认在岗，连不上就重拉，宁可重复拉起。另外安装器装完直接拉 guard（引擎不热加载 bundle，装时引擎已在跑的场景下旧版只写 profile 注册、不重启就永远不激活）；guard spawn 失败不再静默，失败写进 guard 日志和控制台。全平台无行为破坏性变更：健康平台探测必然通过、判活结果与旧版一致，唯一可感知差异是引擎启动时路由注册最多晚约 1.2 秒。
+
+Fixed the guard liveness check falsely reporting "alive", which silently killed the proxy and left the banner reporting "refused our connection request". The old `guardAlive` only checked "pid from the pidfile is alive + its command line contains guard.mjs": in Android/proot multi-UID environments the engine process cannot read the guard's `/proc/<pid>/cmdline`, so `pidMatches` degraded to "alive pid counts as on duty" — once the old guard exited and its pid got reused, it falsely reported "on duty" forever, `startGuard` skipped the spawn, the proxy silently vanished, the banner iframe's direct connection to 8788 was refused, the sign-in broadcast never arrived and the banner stayed visible. Liveness now also probes the port: only "8788 is connectable" counts as on duty; otherwise the guard is relaunched, preferring duplicate launches. The installer also spawns the guard right after install (the engine does not hot-load bundles, so writing the profile registration while the engine is already running never activated the plugin in the old version); guard spawn failures are no longer silent — they are written to the guard log and the console. No behavior-breaking change on any platform: on healthy platforms the probe always passes and liveness matches the old behavior; the only perceptible difference is routes registering up to ~1.2s later at engine startup.
+
+---
+
 ## 0.3.6 — 2026-12-11
 
 ### 修复 · Fixed

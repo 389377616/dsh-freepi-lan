@@ -14,7 +14,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { IS_WIN, PAIRING_LOG, PIDFILE, PROXY_LOG, SESSION_STORE } from './paths.mjs'
-import { pidMatches } from './proc.mjs'
+import { pidMatches, portOpen } from './proc.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const GUARD = join(HERE, 'guard.mjs')
@@ -27,19 +27,25 @@ const MODE_FILE = IS_WIN ? undefined : { mode: 0o600 }
  * 不能只看 pid 存活：pid 会被系统复用，旧守护退出后这个号可能被别的程序占走。
  * 所以要比对命令行里有没有 guard.mjs。命令行读不到时（受限环境）退化成只看存活，
  * 宁可多起一个（新起的会因端口占用自行退出），也不让反代缺失。
+ *
+ * Android/proot 多 UID 环境里引擎进程读不到别的应用进程的 /proc/<pid>/cmdline，
+ * pidMatches 会退化成「pid 活着就算在岗」——旧守护退出后 pid 被复用就会永久
+ * 误报「在岗」，startGuard 直接跳过，反代静默消失。这里加端口探测兜底：
+ * 8788 能连上才认在岗；连不上（守护真死了/没起过）就重拉，宁可重复拉起。
  */
-function guardAlive() {
+async function guardAlive(port) {
   try {
     const pid = Number(readFileSync(PIDFILE, 'utf8').trim())
-    return pidMatches(pid, 'guard.mjs')
+    if (pidMatches(pid, 'guard.mjs') && await portOpen(port)) return true
+    return false
   } catch {
     return false
   }
 }
 
 /** 拉守护进程：detached 脱离引擎进程组，引擎重启不影响它继续守着端口。 */
-function startGuard(port, logPath) {
-  if (guardAlive()) return
+async function startGuard(port, logPath) {
+  if (await guardAlive(port)) return
 
   let fd = 'ignore'
   try { fd = openSync(logPath, 'a') } catch { /* 无日志也能跑 */ }
@@ -56,7 +62,13 @@ function startGuard(port, logPath) {
     stdio: ['ignore', fd, fd],
     env,
   })
-  child.on('error', () => { /* 起不来也不该拖垮引擎 */ })
+  child.on('error', (e) => {
+    // 以前 spawn 失败是静默的：守护没起来反代就永远缺位，横幅报「拒绝连接」。
+    // 这里把失败写进 guard 日志和控制台，至少下次排查看得见。
+    const line = `${new Date().toISOString()} guard spawn failed: ${e.message}\n`
+    try { appendFileSync(GUARD_LOG, line); appendFileSync(logPath, line) } catch { /* 写不进就算了 */ }
+    console.warn('dsh-freepi-lan: guard 启动失败：', e.message)
+  })
   child.unref()
   try { writeFileSync(PIDFILE, String(child.pid), MODE_FILE) } catch { /* 记不下就下次重拉 */ }
 }
@@ -128,12 +140,12 @@ export function patchPairing(webServer, port) {
 export const name = 'freepi-lan'
 export const inject = ['webServer']
 
-export function apply(ctx, config = {}) {
+export async function apply(ctx, config = {}) {
   const port = Number(config.port ?? 8788)
   const logPath = String(config.log ?? PROXY_LOG)
 
   try {
-    startGuard(port, logPath)
+    await startGuard(port, logPath)
   } catch { /* 反代起不来也不该拖垮引擎 */ }
 
   ctx.inject(['webServer', 'connection'], (web) => {

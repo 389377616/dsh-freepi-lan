@@ -197,13 +197,35 @@ say('安装')
 if (!linkOrCopy()) process.exit(1)
 if (!patchProfile()) process.exit(1)
 
+/* ── 拉起守护（不依赖引擎重启） ─────────────────────────── */
+
+// 引擎的 bundle 集合在启动那一刻固定，不热加载：装的时候引擎往往已经在跑，
+// 只写 profile 注册不重启就永远不会激活，guard 不会被插件 spawn，反代缺位，
+// 横幅报「拒绝连接」。装完直接在这里拉 guard，两种场景都覆盖。
+// guard 自带看门狗和配置守卫，重复拉起也是安全的（端口被占会自行退出）。
+say('守护进程')
+try {
+  const { spawn } = await import('node:child_process')
+  const child = spawn(process.execPath, [join(HERE, 'guard.mjs')], {
+    detached: true,
+    windowsHide: true,
+    stdio: ['ignore', 'ignore', 'ignore'],
+    env: { ...process.env, FREEPI_PROXY_HOST: '0.0.0.0', FREEPI_PROXY_PORT: '8788' },
+  })
+  child.unref()
+  ok(`已拉起 guard（pid=${child.pid}），8788 反代即刻生效`)
+} catch (e) {
+  warn(`guard 拉起失败：${e.message}（重启引擎后由插件自动托管）`)
+}
+
 say('')
 say('========================================')
 say(' 装好了')
 say('========================================')
 say('')
 say('接下来：')
-say('  1. 重启引擎（关掉 dsh 再重新启动）')
+say('  1. 重启引擎让插件 host 半边接管（路由/配对改写）；')
+say('     反代已在安装时拉起，不重启也即刻可用')
 say('  2. 打开界面确认 FreePi 横幅正常显示')
 // 局域网访问：dsh web 明确拒绝绑定 0.0.0.0，正确做法是装 @xiazhi88/dshgo。
 // 手机端 dsh-go 已自带等价能力，不用重复装。
