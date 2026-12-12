@@ -8,6 +8,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.3.12 — 2026-12-12
+
+### 修复 · Fixed
+
+**依赖守卫不再强制把远端源声明改回 link:。** 用户把插件切到远端发布源（github: / https: / git+）后，guard 每 5 秒把声明强制改回本地 link:，导致 `pnpm outdated` 永远发现不了新版、升级通道被守卫自己堵死。现在远端源声明（github:/https:/git+ 前缀）一律尊重用户选择，只对本地 link: 形态做自愈。
+
+Dependency guard no longer force-rewrites remote-source specs (github:/https:/git+) back to local `link:` — previously it pinned the declaration every 5 seconds, hiding newer versions from `pnpm outdated` and blocking the upgrade path. Remote specs are respected; only local link: forms are healed.
+
+---
 ## 0.3.11 — 2026-12-12
 
 ### 修复 · Fixed
