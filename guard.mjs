@@ -154,7 +154,11 @@ function healProfilePackage() {
 
   const deps = (doc.dependencies && typeof doc.dependencies === 'object') ? doc.dependencies : {}
   const wantDep = toLinkSpec(HERE)
-  if (deps[PKG] !== wantDep) {
+  const cur = deps[PKG]
+  // 远端源（github:/https: 等）尊重用户选择，不强制改回 link:——
+  // 用户切到远端发布源后，pnpm outdated 才能发现新版。
+  const isRemoteSpec = typeof cur === 'string' && /^(github:|https?:|git\+)/.test(cur)
+  if (cur !== wantDep && !isRemoteSpec) {
     deps[PKG] = wantDep
     doc.dependencies = deps
     changes.push('dependencies')
