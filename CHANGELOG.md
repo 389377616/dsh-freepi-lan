@@ -8,6 +8,22 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.3.10 — 2026-12-12
+
+### 修复 · Fixed
+
+**修复「自指链接」：guard 从 node_modules 连接启动时 HERE 解析成连接自身，把 node_modules/dsh-freepi-lan 重建/钉成指向自己的链接，堵死整个 profile 的所有 pnpm 安装（ELOOP）。**
+
+根因：`paths.mjs` 的 HERE 由 `import.meta.url` 推导，启动路径经过坏连接时推出来的就是自指路径；`healLink()` 与依赖守卫又拿它重建链接、写 `link:` 声明，形成自指闭环。
+
+修复（双层防御）：
+- `paths.mjs`：HERE 优先读 `FREEPI_PLUGIN_DIR` 环境变量（显式指定真实目录），拿不到才退回 import.meta.url 推导——不依赖目录遍历，任何安装形态都不会误判
+- `index.js` / `install.mjs`：拉起 guard 时显式传 `FREEPI_PLUGIN_DIR=HERE`
+- `guard.mjs healLink()`：自指保护——HERE 解析到 LINK 自身时跳过重建，宁可留断链让 pnpm 正常装，也不建自指链接
+
+Fixed "self-referential link": when guard started through the node_modules link, HERE resolved to the link itself, so healLink and the dependency guard rebuilt/rewrote the link as pointing to itself, blocking every pnpm install in the profile (ELOOP). HERE now prefers the FREEPI_PLUGIN_DIR env var (explicit real dir) over import.meta.url derivation; spawn sites pass it explicitly; healLink refuses to build a self-referential link.
+
+---
 ## 0.3.9 — 2026-12-11
 
 ### 修复 · Fixed

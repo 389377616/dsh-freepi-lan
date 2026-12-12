@@ -15,8 +15,16 @@ export const IS_ANDROID = PLATFORM === 'android' ||
   (PLATFORM === 'linux' && /com\.termux|proot/i.test(process.env.PWD || ''))
 export const IS_LINUX = PLATFORM === 'linux'
 
-/** 插件自身所在目录（不受 DSH_HOME 影响）。 */
-export const HERE = dirname(fileURLToPath(import.meta.url))
+/** 插件自身所在目录（不受 DSH_HOME 影响）。
+ *  优先级：FREEPI_PLUGIN_DIR 环境变量 > import.meta.url 推导。
+ *  为什么要环境变量兜底：自指链接（node_modules/dsh-freepi-lan -> 自身）存在时，
+ *  import.meta.url 推出来的就是自指路径，guard 会用它重建出自指链接、钉出自指
+ *  link: 声明，堵死整个 profile 的 pnpm 安装（ELOOP）。显式指定真实目录
+ *  （安装器/启动脚本导出 FREEPI_PLUGIN_DIR）可从根上避免，遍历 package.json
+ *  的隐式推导反而会在自指形态下误命中自指目录本身，不可用。 */
+export const HERE = process.env.FREEPI_PLUGIN_DIR
+  ? resolve(process.env.FREEPI_PLUGIN_DIR)
+  : dirname(fileURLToPath(import.meta.url))
 
 /** 可写性探测：目录存在且能写入。 */
 export function isWritable(dir) {
