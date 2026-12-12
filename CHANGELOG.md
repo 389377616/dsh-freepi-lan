@@ -8,6 +8,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.3.11 — 2026-12-12
+
+### 修复 · Fixed
+
+**修复「升级后 lockfile 残留自指声明的死循环」：中招机器装 v0.3.10 后，pnpm headless install 先读 lockfile，照旧的自指 link: 记录建自指链接 → ELOOP → lockfile 不更新，投毒循环断不掉。**
+
+guard 新增 lockfile 自愈（healLockfile，5 秒周期）：发现 pnpm-lock.yaml 里 dsh-freepi-lan 的 specifier/version 声明指向 node_modules 自身，就改回真实目录。升级后自动痊愈闭环：旧 lockfile 一旦被改回，装/卸插件恢复正常，pnpm 自己也会同步整个 lockfile。
+
+Fixed "post-upgrade lockfile loop": machines that hit the self-referential bug kept a stale self-referential `link:` declaration in pnpm-lock.yaml; headless install read it, built a self-referential link, ELOOP'd, and never updated the lockfile — the poisoning loop survived the upgrade. guard now heals the lockfile declaration every 5 seconds, closing the loop so upgrading self-heals.
+
+---
 ## 0.3.10 — 2026-12-12
 
 ### 修复 · Fixed

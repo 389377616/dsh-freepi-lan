@@ -1,12 +1,15 @@
 // dsh-freepi-lan 守护进程（全平台通用）
 //
-// 三件事，都不需要重启引擎：
+// 四件事，都不需要重启引擎：
 //  1. 反代看门狗：每 15 秒确认 8788 还活着，掉了立刻拉起。
 //  2. 配置守卫：每 5 秒检查 profile 配置里 dsh-freepi-lan 还在不在。
 //     插件市场卸载/重装 FreePi 会重写 profile/package.json 的 bundles 和 dependencies，
 //     顺带把本插件挤掉，还可能被 pnpm 清掉 node_modules 连接。少了任何一样，
 //     下次引擎启动横幅就没了 —— 这里发现就按原样补回去。
-//  3. 用户主动卸载识别：插件管理器卸载会写补丁层 disabled: true，
+//  3. lockfile 自愈：旧版修复残留的自指 link: 声明在 pnpm-lock.yaml 里，headless
+//     install 先读 lockfile 照旧建自指链接 → ELOOP → lockfile 不更新，死循环。
+//     发现声明指向 node_modules 自身就改回真实目录，让升级后自动痊愈。
+//  4. 用户主动卸载识别：插件管理器卸载会写补丁层 disabled: true，
 //     一旦观察到就停止一切自愈并安静退出，把控制权还给卸载器（v0.3.9）。
 //
 // 由 index.js 在引擎启动时 detached 拉起；引擎重启不影响本进程继续守着。
@@ -238,6 +241,31 @@ function healLink() {
   }
 }
 
+/* ── lockfile 自愈 ───────────────────────────────────────── */
+
+/** 旧版修复残留的自指 specifier：headless install 先读 lockfile，照旧记录
+ *  建自指链接 → ELOOP → lockfile 不更新 → 循环断不掉（升级后自动痊愈的最后
+ *  一环）。发现 lockfile 里 freepi-lan 的 link: 声明指向 node_modules 自身就改回。 */
+function healLockfile() {
+  if (uninstallObserved()) return // 用户卸载中，不动 lockfile
+  const LOCKFILE = join(PROFILE_DIR, 'pnpm-lock.yaml')
+  let text
+  try { text = readFileSync(LOCKFILE, 'utf8') } catch { return } // 无 lockfile 不管
+  if (!text.includes('node_modules/dsh-freepi-lan')) return // 无自指残留
+
+  const selfRe = new RegExp(`(dsh-freepi-lan:\\n\\s+(?:specifier|version): )link:[^\\n]*node_modules/dsh-freepi-lan[^\\n]*`, 'g')
+  const fixed = text.replace(selfRe, `$1link:${HERE}`)
+  if (fixed === text) return
+  try {
+    const tmp = `${LOCKFILE}.guard-${process.pid}.tmp`
+    writeFileSync(tmp, fixed, MODE_FILE)
+    renameSync(tmp, LOCKFILE)
+    log(`lockfile 里 dsh-freepi-lan 的自指声明已改回真实目录（升级残留修复）`)
+  } catch (e) {
+    log(`lockfile 修回失败：${e.message}`)
+  }
+}
+
 /* ── 启动 ───────────────────────────────────────────────── */
 
 async function main() {
@@ -259,6 +287,7 @@ async function main() {
     try { refreshUninstallState() } catch { /* 忽略 */ }
     try { healProfilePackage() } catch { /* 忽略 */ }
     try { healLink() } catch { /* 忽略 */ }
+    try { healLockfile() } catch { /* 忽略 */ }
   }, 5000)
 
   // 启动时先修一次
