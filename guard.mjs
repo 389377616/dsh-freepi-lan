@@ -13,7 +13,7 @@
 import { spawn } from 'node:child_process'
 import {
   closeSync, cpSync, existsSync, lstatSync, openSync, readFileSync,
-  renameSync, symlinkSync, unlinkSync, writeFileSync,
+  realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
 
@@ -197,6 +197,18 @@ function healLink() {
     const st = lstatSync(LINK)
     if (st.isSymbolicLink() || st.isDirectory()) return // 目录形态也算可用
   } catch { /* 不存在，重建 */ }
+
+  // 自指保护：HERE 若解析到 LINK 自身（自指链接形态），建出去就是
+  // node_modules/dsh-freepi-lan -> 自身，任何遍历它的 pnpm 操作都 ELOOP。
+  // 这种形态宁可留断链让 pnpm 正常装，也不重建自指。
+  try {
+    const hereReal = realpathSync(HERE)
+    const linkReal = realpathSync(LINK)
+    if (hereReal === linkReal || HERE === LINK) {
+      log(`HERE 解析到 node_modules 连接自身（${HERE}）：跳过重建，避免自指链接堵死 pnpm`)
+      return
+    }
+  } catch { /* realpath 失败（连接已断）就继续正常重建 */ }
 
   try { unlinkSync(LINK) } catch { /* 可能刚被别人删掉 */ }
 

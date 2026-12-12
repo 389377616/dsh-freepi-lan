@@ -10,13 +10,10 @@
 // 全平台通用：不依赖 bash、setsid、/proc、符号链接权限。
 import { appendFileSync, openSync, readFileSync, writeFileSync } from 'node:fs'
 import { spawn } from 'node:child_process'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
-
-import { IS_WIN, PAIRING_LOG, PIDFILE, PROXY_LOG, SESSION_STORE } from './paths.mjs'
+import { join } from 'node:path'
+import { IS_WIN, HERE, PAIRING_LOG, PIDFILE, PROXY_LOG, SESSION_STORE } from './paths.mjs'
 import { pidMatches, portOpen } from './proc.mjs'
 
-const HERE = dirname(fileURLToPath(import.meta.url))
 const GUARD = join(HERE, 'guard.mjs')
 const PATCHED = Symbol.for('dsh-freepi-lan.patched')
 const MODE_FILE = IS_WIN ? undefined : { mode: 0o600 }
@@ -52,6 +49,7 @@ async function startGuard(port, logPath) {
 
   const env = {
     ...process.env,
+    FREEPI_PLUGIN_DIR: HERE,
     FREEPI_PROXY_HOST: process.env.FREEPI_PROXY_HOST || '0.0.0.0',
     FREEPI_PROXY_PORT: String(port),
   }

@@ -210,7 +210,7 @@ try {
     detached: true,
     windowsHide: true,
     stdio: ['ignore', 'ignore', 'ignore'],
-    env: { ...process.env, FREEPI_PROXY_HOST: '0.0.0.0', FREEPI_PROXY_PORT: '8788' },
+    env: { ...process.env, FREEPI_PLUGIN_DIR: HERE, FREEPI_PROXY_HOST: '0.0.0.0', FREEPI_PROXY_PORT: '8788' },
   })
   child.unref()
   ok(`已拉起 guard（pid=${child.pid}），8788 反代即刻生效`)
