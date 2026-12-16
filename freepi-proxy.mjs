@@ -98,7 +98,7 @@ function fetchQuota(token) {
   })
 }
 
-/** /me/stats → { pct, text }；算不出返回 null。 */
+/** /me/stats → { pct, handle, leftUsd }；算不出返回 null。handle 是登录用户名（如 389377616）。 */
 function quotaPct(d) {
   if (!d || typeof d !== 'object') return null
   const al = d.allowance_credits
@@ -116,7 +116,7 @@ function quotaPct(d) {
   const used = Math.max(settled, est)
   const left = Math.max(0, total - used)
   const pct = Math.max(0, Math.min(100, Math.round((left / total) * 100)))
-  return { pct, leftUsd: left, at: Date.now() }
+  return { pct, handle: typeof d.handle === 'string' && d.handle ? d.handle : null, leftUsd: left, at: Date.now() }
 }
 
 const activeInstallId = () => Object.keys(sessions).find((id) => sessions[id]?.token) || ''
@@ -197,7 +197,21 @@ async function listUsers() {
     if (!u?.token) return
     if (!u.quota || now - (u.quotaAt || 0) > 60000) {
       const q = await fetchQuota(u.token)
-      if (q) { u.quota = q; u.quotaAt = now; savePool() }
+      if (q) {
+        // 上游返回的登录用户名（如 389377616）回填：池里是占位名（user-xxx /
+        // 会话 ID）时改成真名——「新增用户」备份进来还没登录横幅的条目也一并修正。
+        if (q.handle && q.handle !== handle) {
+          delete pool.users[handle]
+          u.handle = q.handle
+          pool.users[q.handle] = u
+          // 活动会话若正指向这条，同步改名（active 标记跟着走）
+          const actId = activeInstallId()
+          if (sessions[actId]?.token === u.token) sessions[actId].handle = q.handle
+          handle = q.handle
+          savePool()
+        }
+        u.quota = q; u.quotaAt = now; savePool()
+      }
     }
     const active = sessions[activeInstallId()]?.handle === handle
     out.push({
@@ -208,21 +222,29 @@ async function listUsers() {
     })
   }))
   // 活动会话还没登记进池（旧版保存的会话没有 handle）：作为一行显示，
-  // 「新增用户」时 backupActive 会按 install_id 给它命名入池。
+  // 名字直接用上游返回的登录用户名；「新增用户」时入池。
   const actId = activeInstallId()
   const act = sessions[actId]
   if (act?.token && !pool.users[act.handle || ''] && !out.some((u) => u.active)) {
     const q = await fetchQuota(act.token)
     out.unshift({
-      handle: act.handle || `会话 ${String(actId).slice(0, 8)}`,
+      handle: q?.handle || act.handle || `会话 ${String(actId).slice(0, 8)}`,
       at: act.at || 0,
       quota: q ? q.pct : null,
       active: true,
-      unnamed: true,
+      unnamed: !q?.handle,
     })
   }
   out.sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0) || String(b.at).localeCompare(String(a.at)))
-  return { threshold: pool.threshold ?? 10, active: act?.handle ?? null, users: out }
+  // v0.4.4：顶层 active 之前直接取 sessions[actId].handle，旧版保存的会话没记 handle，
+  // 于是返回 null，前端拿不到活动用户名就只能回落显示会话 ID。这里三级兜底：
+  // 会话里记的 handle → 已标 active 的池条目的真名 → 按令牌反查池条目。
+  const activeHandle =
+    act?.handle
+    || out.find((u) => u.active)?.handle
+    || Object.keys(pool.users).find((h) => pool.users[h]?.token && act?.token && pool.users[h].token === act.token)
+    || null
+  return { threshold: pool.threshold ?? 10, active: activeHandle, users: out }
 }
 
 /** 低额度自动切换（v0.4.0）：活动用户额度低于阈值时切到额度最高的其他用户。 */
@@ -425,6 +447,13 @@ const server = http.createServer(async (req, res) => {
   // 多用户管理端点（v0.4.0）：配置页经插件 host 半身的同源路由 loopback 过来。
   // v0.4.2：同时支持浏览器直连（面板直接 fetch http://127.0.0.1:8788/__fp-users，
   // 绕过宿主路由注册的时序问题——不返回任何令牌数据，通配 CORS 无泄露风险）。
+  // v0.4.4：路径前缀别名——曾经的 bug 是客户端把宿主同源路由的路径
+  // （/freepi-lan/users*）拼到反代地址上发过来，反代不认就转发上游吃了 404，
+  // 前端表现为「Failed to fetch」且回落到会话 ID。这里统一归一成 /__fp-users*，
+  // 旧 bundle / 拼错基址 / 同源路由 loopback 三种调用方式都能命中。
+  if (url.pathname === '/freepi-lan/users' || url.pathname.startsWith('/freepi-lan/users/')) {
+    url.pathname = '/__fp-users' + url.pathname.slice('/freepi-lan/users'.length)
+  }
   if (url.pathname === '/__fp-users') {
     const readBodyJson = () => new Promise((resolve) => {
       const chunks = []

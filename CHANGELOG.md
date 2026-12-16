@@ -8,6 +8,24 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.4.4 — 2026-12-16
+
+### 修复 · Fixed
+
+**修复设置页「Failed to fetch」与活动用户显示为会话 ID：宿主同源路由转发时没做路径映射。** v0.4.2 让面板直连反代，但 host 半身的同源路由（`/freepi-lan/users*`）转发时直接把路径拼到反代基址上，而反代只认 `/__fp-users*`——请求被当成普通流量转发上游吃 404，前端拿到网络错误就回落显示「会话 8559ae36」。现在两端都修：host 半边转发前把 `/freepi-lan/users*` 映射成 `/__fp-users*`；反代再加一层路径别名兜底（旧 bundle / 拼错基址 / loopback 三种调用方式都能命中），任何一版客户端都不会再吃到 404。
+
+Fixed the settings panel failing with "Failed to fetch" and showing the active user as a session ID: the host-half same-origin routes forwarded `/freepi-lan/users*` verbatim onto the proxy base URL, but the proxy only serves `/__fp-users*`, so every request was relayed upstream and came back 404 — and the panel fell back to the session-ID fallback name. Both halves are fixed now: the host half maps `/freepi-lan/users*` to `/__fp-users*` before forwarding, and the proxy accepts the old prefix as an alias as well, so any client version resolves.
+
+**活动用户真名回填。** 顶层 `active` 之前直接取会话记录的 handle，旧版保存的会话没记 handle 时返回 `null`，前端只能回落显示会话 ID。现在三级兜底：会话记录的 handle → 已标 active 的池条目真名 → 按令牌反查池条目。
+
+Top-level `active` handle backfill: it previously read the handle recorded in the session, which is `null` for sessions saved by older versions, so the panel fell back to the session ID. It now falls back through three tiers: session handle → active pool entry's real name → pool entry matched by token.
+
+**操作按钮兜底 URL 拼接修复。** 同源路由未注册时走反代直连兜底，但映射写成了 `/__fp`（真名 `/__fp-users`），且调用方传进来的可能已是绝对 URL，再拼一次基址就成了无效地址。
+
+Fixed the action-button fallback URL: the same-origin-route fallback mapped to `/__fp` (real name `/__fp-users`) and re-prefixed an already-absolute URL, producing an invalid address.
+
+---
+
 ## 0.4.2 — 2026-12-16
 
 ### 修复 · Fixed

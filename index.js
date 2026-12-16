@@ -227,10 +227,14 @@ export async function apply(ctx, config = {}) {
 
       // 多用户管理（v0.4.0）：配置页经这些同源路由操作反代的 /__fp-users 端点，
       // 浏览器只跟 dsh 同源通信，令牌不出反代进程。
+      // v0.4.4：修 —— 之前直接把宿主同源路径（/freepi-lan/users*）拼到反代基址上，
+      // 反代只认 /__fp-users*，于是每次都被转发上游吃 404，配置页表现为
+      // 「Failed to fetch」。这里做一次路径映射再发。
       const PROXY_API = `http://127.0.0.1:${port}`
+      const toProxyPath = (p) => p.replace(/^\/freepi-lan\/users/, '/__fp-users')
       const usersApi = async (path, init) => {
         try {
-          const res = await fetch(PROXY_API + path, {
+          const res = await fetch(PROXY_API + toProxyPath(path), {
             ...init,
             headers: { 'content-type': 'application/json', ...(init?.headers || {}) },
           })

@@ -246,10 +246,11 @@ window.__ModuleLoader__.load({
 
     // ── 多用户配置页（设置 → FreePi 多用户） ─────────────────────────────
 
-    // v0.4.2：面板直连反代（8788，guard 保活），不再依赖宿主同源路由的注册时序。
-    // 反代绑定 0.0.0.0，本机与局域网访问都用页面主机名即可。
+    // 同源路由（CSP connect-src 'self' 只放行同源；直连反代会被页面 CSP 拦掉）。
+    // v0.4.3：同源失败（如个别实例没注册上路由）时再试反代直连兜底。
     const PROXY_BASE = `http://${location.hostname || '127.0.0.1'}:8788`
-    const USERS_API = PROXY_BASE + '/__fp-users'
+    const USERS_API = "/freepi-lan/users"
+    const USERS_API_FALLBACK = PROXY_BASE + "/__fp-users"
     const pctColor = (pct) => (pct === null ? "#999" : pct <= 10 ? "#c62828" : pct <= 30 ? "#b26a00" : "#2e7d32")
 
     function UsersPanel() {
@@ -262,7 +263,10 @@ window.__ModuleLoader__.load({
         fetch(USERS_API, { cache: "no-store" })
           .then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
           .then(setData)
-          .catch((e) => setErr(String(e.message || e)))
+          .catch(() => fetch(USERS_API_FALLBACK, { cache: "no-store" })
+            .then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
+            .then(setData)
+            .catch((e) => setErr(String(e.message || e))))
       }, [])
       react.useEffect(() => {
         load()
@@ -281,7 +285,22 @@ window.__ModuleLoader__.load({
       const act = async (path, body, note) => {
         setBusy(true); setErr("")
         try {
-          const res = await post(path, body)
+          const post = (url) => fetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(body || {}),
+            cache: "no-store",
+          }).then((r) => r.json())
+          let res = await post(path)
+          if (res?.ok === false) {
+            // 同源路由没注册（个别实例）时走反代直连兜底。
+            // v0.4.4：原来映射成 /__fp（真名 /__fp-users），且调用方传进来的可能是
+            // 已含 PROXY_BASE 的绝对 URL，再拼一次就成了无效地址。
+            const fb = /^https?:\/\//i.test(path)
+              ? path
+              : PROXY_BASE + path.replace(/^\/freepi-lan\/users/, "/__fp-users")
+            res = await post(fb)
+          }
           if (res?.ok === false) setErr(res.error || "操作失败")
           else if (note) setErr(note)
         } catch (e) { setErr(String(e.message || e)) }

@@ -2,9 +2,13 @@
 
 ## 版本
 
-- GitHub 最新发布：**v0.4.0（多用户模式，已推送 main + tag + Release）**
+- GitHub 最新发布：**v0.4.0（多用户模式，已推送 main + tag + Release）**；本地已到 **v0.4.4（设置页修复，待推送）**
 - GitHub 上更早的 v0.3.10/11/12 均为守护进程与自指链接修复
-- 本地工作副本：**v0.4.0（多用户模式，已推送 GitHub）** —— 在 v0.3.12 之上新增：
+- 本地工作副本：**v0.4.4** —— 在 v0.4.0 之上：
+  - v0.4.4 设置页修复（Failed to fetch / 会话 ID 显示）：host 半边 `/freepi-lan/users*` →
+    `/__fp-users*` 路径映射；反代加路径别名兜底；顶层 `active` 三级兜底回填真名；
+    client.js 操作按钮兜底 URL 拼接修复（详见 CHANGELOG 0.4.4）
+  - v0.4.0 在 v0.3.12 之上新增：
   - 用户池 `users.json`（handle → 令牌 + 额度快照 + 阈值），与活动会话 `sessions.json` 分离
   - 反代新增 `/__fp-users` 端点（list/switch/clear-active/remove/threshold）
   - host 半边新增同源路由 `/freepi-lan/users*`（loopback 反代，浏览器不接触令牌）
@@ -36,4 +40,7 @@
 - [x] 本机切市场可管理安装模式（junction → 真实目录）
 - [x] v0.4.0 多用户模式实现 + 本地验证（端点实测通过）
 - [x] **推送 v0.4.0**（main + tag v0.4.0 + Release，已验证远端版本号）
-- [ ] 引擎重启后实测设置页（设置 → FreePi 多用户）
+- [x] **v0.4.4 本地修复完成**：反代侧双路径直连验证通过（`/__fp-users` 与 `/freepi-lan/users`
+  均 200，顶层 active=389377616），日志 404 绝迹
+- [ ] **推送 v0.4.4**（等用户确认；CHANGELOG 已写）
+- [ ] host 半边改动生效需**引擎重启**（index.js 路径映射）；重启后实测设置页
