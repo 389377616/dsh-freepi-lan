@@ -210,6 +210,34 @@ function removeUser(handle) {
   return { ok: true }
 }
 
+/** v0.4.15：导入用户池（导出码 JSON：{ threshold, users: { handle: { token, handle, at, quota, quotaAt } } }）。
+ *  合并语义：同 handle 覆盖；缺失 installId 的条目生成独立 install_id（避免切回时撞号）；
+ *  threshold 覆盖。导入后活动会话保持不变（新设备自己点切换/新增用户来认领）。 */
+function importUsers(code) {
+  let data
+  try { data = JSON.parse(code) } catch { return { ok: false, error: 'bad-json' } }
+  if (!data || typeof data !== 'object' || typeof data.users !== 'object' || data.users === null) {
+    return { ok: false, error: 'bad-shape' }
+  }
+  let count = 0
+  for (const [handle, u] of Object.entries(data.users)) {
+    if (!u || typeof u.token !== 'string' || !u.token) continue
+    pool.users[handle] = {
+      installId: typeof u.installId === 'string' && u.installId ? u.installId : `imp-${randomUUID()}`,
+      token: u.token,
+      handle,
+      at: Number(u.at) || Date.now(),
+      quota: u.quota && typeof u.quota === 'object' ? u.quota : null,
+      quotaAt: Number(u.quotaAt) || 0,
+    }
+    count++
+  }
+  if (Number.isFinite(data.threshold)) pool.threshold = Math.max(0, Math.min(100, Math.round(Number(data.threshold))))
+  savePool()
+  if (logOn) console.log(new Date().toISOString(), 'imported', count, 'users')
+  return { ok: true, count, handles: Object.keys(pool.users) }
+}
+
 /** 列表：带上缓存的额度（60 秒内算过的直接用，过期就现算）。 */
 async function listUsers() {
   const now = Date.now()
@@ -528,6 +556,11 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'OPTIONS') { res.writeHead(204, cors); res.end(); return }
     if (req.method === 'GET') {
+      if (url.pathname === '/__fp-users/export') {
+        // v0.4.15：导出完整用户池（含令牌，供剪贴板迁移）。仅本机/同源可达。
+        send(200, { threshold: pool.threshold, users: pool.users })
+        return
+      }
       listUsers().then((d) => send(200, d)).catch(() => send(502, { error: 'internal' }))
       return
     }
@@ -542,6 +575,10 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && url.pathname === '/__fp-users/remove') {
       send(200, removeUser(String(body.handle ?? '')))
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/__fp-users/import') {
+      send(200, importUsers(typeof body.code === 'string' ? body.code : ''))
       return
     }
     if (req.method === 'POST' && url.pathname === '/__fp-users/threshold') {

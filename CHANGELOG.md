@@ -8,6 +8,22 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.4.15 — 2026-12-17
+
+### 修复 · Fixed
+
+**切换/新增用户后，对话栏模型选择器旁的额度胶囊不跟着切换（桌面实测）。** 根因：act() 成功只刷新用户列表，从不触发额度胶囊的 refreshQuota——胶囊数据（quota）是旧账号的，切换后一直显示旧额度。现在 act() 成功且路径是 switch/clear-active/threshold 时立即 refreshQuota()。
+
+"After switching or adding a user the quota pill next to the model selector didn't follow the switch (desktop). Root cause: act() refreshed the user list but never triggered the pill's refreshQuota — the pill kept showing the previous account's quota. act() now calls refreshQuota() on success for switch/clear-active/threshold paths.
+
+### 新功能 · New
+
+**设置页加「导出用户池到剪贴板」/「导入用户池（粘贴码）」。** 导出：反代 /__fp-users/export 返回完整用户池（threshold + users 含令牌），客户端 navigator.clipboard.writeText 放剪贴板；导入：输入框粘贴码 → POST /__fp-users/import（同源路由优先，失败降级反代直连）→ 反代 importUsers 合并进池（同 handle 覆盖、缺 installId 的生成独立 ID、threshold 覆盖），导入后列表刷新。跨设备迁移用户池用。
+
+"Settings panel now has Export / Import for the user pool. Export: the proxy's /__fp-users/export returns the full pool (threshold + users with tokens) and the client copies it to the clipboard; Import: paste the code → POST /__fp-users/import (same-origin first, fallback to direct proxy) → importUsers merges it into the pool (same handle overwrites, missing installIds get fresh ones, threshold overwrites) and refreshes the list. For migrating the pool across devices.
+
+---
+
 ## 0.4.14 — 2026-12-17
 
 ### 修复 · Fixed

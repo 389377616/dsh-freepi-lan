@@ -335,6 +335,10 @@ window.__ModuleLoader__.load({
         // v0.4.9：失败也在这里显示——v0.4.8 只修了成功分支，失败依然静默。
         if (failed || res?.ok === false) setErr((res && res.error) || "操作失败")
         else if (note) setOk(note)
+        // v0.4.15：切换/新增用户后额度胶囊要跟新账号走——act() 成功即刷额度。
+        if (res?.ok !== false && /switch|clear-active|threshold/.test(path)) {
+          try { refreshQuota() } catch { /* 额度接口失败不影响操作提示 */ }
+        }
       }
 
       const rows = (data?.users || []).map((u) =>
@@ -420,7 +424,53 @@ window.__ModuleLoader__.load({
             border: "1px solid var(--dsw-alias-border-tertiary,#e5e8ee)", background: "transparent",
             color: "#666", borderRadius: 8, padding: "6px 0", cursor: busy ? "default" : "pointer",
           },
-        }, "刷新"))
+        }, "刷新"),
+        // v0.4.15：导入导出——把用户池（含令牌）编码成码放剪贴板，新设备粘贴导入。
+        react.createElement("button", {
+          onClick: async () => {
+            setBusy(true)
+            try {
+              const r = await fetch("/freepi-lan/users/export", { cache: "no-store" })
+              if (!r.ok) {
+                r = await fetch(PROXY_BASE + "/__fp-users/export", { cache: "no-store" })
+              }
+              if (!r.ok) throw new Error("HTTP " + r.status)
+              const code = await r.text()
+              await navigator.clipboard.writeText(code)
+              setOk("已导出用户池到剪贴板（" + code.length + " 字符）")
+            } catch (e) { setErr(String((e && e.message) || e)) }
+            setBusy(false)
+          },
+          disabled: busy,
+          style: {
+            marginTop: 8, width: "100%",
+            border: "1px solid #2e7d32", background: "transparent", color: "#2e7d32",
+            borderRadius: 8, padding: "6px 0", cursor: busy ? "default" : "pointer",
+          },
+        }, "导出用户池到剪贴板"),
+        react.createElement("button", {
+          onClick: async () => {
+            const code = prompt("粘贴导出的用户池码（JSON）")
+            if (!code) return
+            setBusy(true)
+            try {
+              let r = await post("/freepi-lan/users/import", { code })
+              if (r?.ok === false) {
+                r = await post(PROXY_BASE + "/__fp-users/import", { code })
+              }
+              if (r?.ok === false) throw new Error((r && r.error) || "导入失败")
+              setOk("已导入 " + (r.count ?? 0) + " 个账号：" + (r.handles || []).join("、"))
+              await load()
+            } catch (e) { setErr(String((e && e.message) || e)) }
+            setBusy(false)
+          },
+          disabled: busy,
+          style: {
+            marginTop: 8, width: "100%",
+            border: "1px solid #b26a00", background: "transparent", color: "#b26a00",
+            borderRadius: 8, padding: "6px 0", cursor: busy ? "default" : "pointer",
+          },
+        }, "导入用户池（粘贴码）"))
     }
 
     // ── 副作用全部隔离：任何一处失败都不影响插件加载与设置注册 ──────────

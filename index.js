@@ -278,6 +278,8 @@ export async function apply(ctx, config = {}) {
       usersRoute('/freepi-lan/users/clear-active', 'POST')
       usersRoute('/freepi-lan/users/remove', 'POST')
       usersRoute('/freepi-lan/users/threshold', 'POST')
+      usersRoute('/freepi-lan/users/export', 'GET')
+      usersRoute('/freepi-lan/users/import', 'POST')
 
       // FreePi 插件在它自己的 apply 里注册路由，先后顺序不保证，所以轮询到它出现为止。
       const timer = setInterval(() => {
