@@ -287,27 +287,37 @@ window.__ModuleLoader__.load({
         return () => clearInterval(t)
       }, [load])
 
-      const post = (path, body) =>
-        fetch(path, {
+      // v0.4.9：post 不再无脑 r.json()——401/502 的响应体不是 JSON，解析抛异常会把
+      // act() 直接打进 catch，导致「同源路由失败 → 反代直连兜底」永远到不了，
+      // 提示又被 load() 清空，表现为「点了没反应」。非 2xx 一律转 {ok:false}。
+      const post = (url, body) =>
+        fetch(url, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(body || {}),
           cache: "no-store",
-        }).then((r) => r.json())
+        }).then(async (r) => {
+          if (!r.ok) return { ok: false, status: r.status, error: "HTTP " + r.status }
+          try { const j = await r.json(); return j && typeof j === "object" ? j : { ok: true } }
+          catch { return { ok: true } } // 2xx 但非 JSON，按成功处理
+        }).catch((e) => ({ ok: false, status: 0, error: String((e && e.message) || e) }))
 
       const act = async (path, body, note) => {
         setBusy(true); setErr("")
         setOk("")
         let res = null
         let failed = false
+        // v0.4.9：同源失败（401/404/网络错误）都落到反代直连兜底；
+        // 两条都不通才报错。reloadBanners 隔离异常，不吞结果提示。
+        const attempt = async (url) => {
+          const r = await post(url, body)
+          if (r?.ok !== false && /clear-active|switch/.test(path)) {
+            try { reloadBanners() } catch { /* 横幅异常不影响结果提示 */ }
+          }
+          return r
+        }
         try {
-          const post = (url) => fetch(url, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(body || {}),
-            cache: "no-store",
-          }).then((r) => r.json())
-          res = await post(path)
+          res = await attempt(path)
           if (res?.ok === false) {
             // 同源路由没注册（个别实例）时走反代直连兜底。
             // v0.4.4：原来映射成 /__fp（真名 /__fp-users），且调用方传进来的可能是
@@ -315,18 +325,16 @@ window.__ModuleLoader__.load({
             const fb = /^https?:\/\//i.test(path)
               ? path
               : PROXY_BASE + path.replace(/^\/freepi-lan\/users/, "/__fp-users")
-            res = await post(fb)
+            res = await attempt(fb)
           }
-          // v0.4.7：切换/清空后立即重载横幅——不等 30 秒轮询，
-          // 否则旧横幅拿旧令牌继续心跳，几秒内把会话重新认领回来。
-          if (res?.ok !== false && /clear-active|switch/.test(path)) reloadBanners()
-        } catch (e) { setErr(String(e.message || e)); failed = true }
+        } catch (e) { failed = true; res = { ok: false, error: String((e && e.message) || e) } }
         setBusy(false)
-        load()
+        await load()
         // v0.4.8：load() 会清空提示，操作结果必须在 load 之后重新放回，
         // 否则成功提示一闪即逝（用户看到的就是「点了没反应」）。
-        if (!failed && res?.ok === false) setErr(res.error || "操作失败")
-        else if (!failed && note) setOk(note)
+        // v0.4.9：失败也在这里显示——v0.4.8 只修了成功分支，失败依然静默。
+        if (failed || res?.ok === false) setErr((res && res.error) || "操作失败")
+        else if (note) setOk(note)
       }
 
       const rows = (data?.users || []).map((u) =>

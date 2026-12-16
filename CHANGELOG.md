@@ -8,6 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.4.9 — 2026-12-17
+
+### 修复 · Fixed
+
+**「新增用户」/「切换」/「删除」点了没反应：同源路由 401 时静默失败。** 根因是 `act()` 里的 `post` 一律 `r.json()`——同源 POST 被宿主拒（401，响应体是纯文本 `unauthorized`）时 JSON 解析抛异常，直接跳进 catch，反代直连兜底分支永远执行不到；catch 里的错误提示又被 `load()` 清空，于是「执行了但完全无反馈」（日志证实请求从未到达反代）。现在 `post` 对非 2xx / 网络错误统一返回 `{ok:false}` 而不是抛异常，401/404 都会真正落到 `http://127.0.0.1:8788/__fp-users*` 兜底，两条路都不通才报错，失败提示在 `load()` 之后显示。
+
+"Add user" / "switch" / "remove" silently did nothing when the same-origin route replied 401. Root cause: `post` always called `r.json()`, so a 401 (plain-text body) threw inside the promise and jumped straight to `catch`, never reaching the proxy fallback; the error note was then wiped by `load()`. `post` now returns `{ok:false}` for non-2xx and network errors instead of throwing, so 401/404 actually fall through to `http://127.0.0.1:8788/__fp-users*`, and an error note is shown after `load()`.
+
+---
+
 ## 0.4.8 — 2026-12-17
 
 ### 修复 · Fixed
