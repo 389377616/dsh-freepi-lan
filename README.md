@@ -30,13 +30,16 @@ frame-ancestors http://127.0.0.1:* http://localhost:* dsh-app:
 打开 `dsh web` 的插件页 →「添加插件」，输入：
 
 ```
-github:389377616/dsh-freepi-lan
+https://github.com/389377616/dsh-freepi-lan/releases/latest/download/dsh-freepi-lan.tgz
 ```
+
+> 注：release 压缩包直链走普通 HTTPS 下载，不依赖 git——在被 TLS 指纹
+> 过滤的网络里也能装（`github:` 源要求宿主用 git 连 GitHub，会超时）。
 
 装完**重启引擎**。命令行等效：
 
 ```bash
-dsh plugin add github:389377616/dsh-freepi-lan
+dsh plugin add https://github.com/389377616/dsh-freepi-lan/releases/latest/download/dsh-freepi-lan.tgz
 ```
 
 ### 一条命令装（克隆安装，推荐）

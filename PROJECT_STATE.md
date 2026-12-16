@@ -23,7 +23,11 @@
 ## 安装状态
 
 - 本机安装副本为**市场可管理真实目录**（`profiles\desktop\node_modules\dsh-freepi-lan`，非 junction）
-- 依赖规格 `github:389377616/dsh-freepi-lan`（市场源，guard 的 isRemoteSpec 保护不接管）
+- 依赖规格：release 压缩包直链 `https://github.com/389377616/dsh-freepi-lan/releases/latest/download/dsh-freepi-lan.tgz`
+  （2026-12-16 改：原来用 `github:` 源，宿主更新要 git 连 GitHub，被本机 TLS 指纹过滤挡掉
+  超时失败——和 dsh-purge-community 失败模式不同，它走的是 release 直链。改后与 purge 同款，
+  普通 HTTPS 下载，不依赖 git/中继。资产名不带版本号，`latest/download` 自动跟随新 release）
+- guard 的 isRemoteSpec 保护覆盖 https: 规格，市场更新不会被改写打断
 - 本地改动（v0.4.0）已推送 GitHub；安装副本内容一致，市场「更新」可从远端拉取
 
 ## 待办
