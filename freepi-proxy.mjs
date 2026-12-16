@@ -423,6 +423,8 @@ const server = http.createServer(async (req, res) => {
   }
 
   // 多用户管理端点（v0.4.0）：配置页经插件 host 半身的同源路由 loopback 过来。
+  // v0.4.2：同时支持浏览器直连（面板直接 fetch http://127.0.0.1:8788/__fp-users，
+  // 绕过宿主路由注册的时序问题——不返回任何令牌数据，通配 CORS 无泄露风险）。
   if (url.pathname === '/__fp-users') {
     const readBodyJson = () => new Promise((resolve) => {
       const chunks = []
@@ -430,10 +432,16 @@ const server = http.createServer(async (req, res) => {
       req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}) } catch { resolve({}) } })
       req.on('error', () => resolve({}))
     })
+    const cors = {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'GET,POST,OPTIONS',
+      'access-control-allow-headers': 'content-type',
+    }
     const send = (status, body) => {
-      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...cors })
       res.end(JSON.stringify(body))
     }
+    if (req.method === 'OPTIONS') { res.writeHead(204, cors); res.end(); return }
     if (req.method === 'GET') {
       listUsers().then((d) => send(200, d)).catch(() => send(502, { error: 'internal' }))
       return

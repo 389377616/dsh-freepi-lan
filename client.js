@@ -227,7 +227,7 @@ window.__ModuleLoader__.load({
     let lastActive = null
     async function pollUsers() {
       try {
-        const r = await fetch("/freepi-lan/users", { cache: "no-store" })
+        const r = await fetch(PROXY_BASE + '/__fp-users', { cache: "no-store" })
         if (!r.ok) return
         const d = await r.json()
         const active = d.active ?? null
@@ -246,7 +246,10 @@ window.__ModuleLoader__.load({
 
     // ── 多用户配置页（设置 → FreePi 多用户） ─────────────────────────────
 
-    const USERS_API = "/freepi-lan/users"
+    // v0.4.2：面板直连反代（8788，guard 保活），不再依赖宿主同源路由的注册时序。
+    // 反代绑定 0.0.0.0，本机与局域网访问都用页面主机名即可。
+    const PROXY_BASE = `http://${location.hostname || '127.0.0.1'}:8788`
+    const USERS_API = PROXY_BASE + '/__fp-users'
     const pctColor = (pct) => (pct === null ? "#999" : pct <= 10 ? "#c62828" : pct <= 30 ? "#b26a00" : "#2e7d32")
 
     function UsersPanel() {
@@ -311,12 +314,12 @@ window.__ModuleLoader__.load({
           },
         }, u.quota === null ? "—" : u.quota + "%"),
         !u.active && !u.unnamed && react.createElement("button", {
-          onClick: () => act("/freepi-lan/users/switch", { handle: u.handle }, "已切换，横幅几秒内换用该账号"),
+          onClick: () => act(PROXY_BASE + '/__fp-users/switch', { handle: u.handle }, "已切换，横幅几秒内换用该账号"),
           disabled: busy,
           style: { border: "1px solid #2e7d32", background: "#2e7d32", color: "#fff", borderRadius: 6, padding: "3px 10px", cursor: busy ? "default" : "pointer" },
         }, "切换"),
         react.createElement("button", {
-          onClick: () => act("/freepi-lan/users/remove", { handle: u.handle }, "已删除"),
+          onClick: () => act(PROXY_BASE + '/__fp-users/remove', { handle: u.handle }, "已删除"),
           disabled: busy,
           style: { border: "1px solid #c62828", background: "transparent", color: "#c62828", borderRadius: 6, padding: "3px 8px", cursor: busy ? "default" : "pointer" },
         }, "删除")))
@@ -338,7 +341,7 @@ window.__ModuleLoader__.load({
             style: { width: 64, padding: "3px 6px", borderRadius: 6, border: "1px solid var(--dsw-alias-border-tertiary,#e5e8ee)" },
             onBlur: (e) => {
               const v = Number(e.target.value)
-              if (Number.isFinite(v) && v >= 0 && v <= 100) act("/freepi-lan/users/threshold", { percent: v }, "阈值已设为 " + Math.round(v) + "%")
+              if (Number.isFinite(v) && v >= 0 && v <= 100) act(PROXY_BASE + '/__fp-users/threshold', { percent: v }, "阈值已设为 " + Math.round(v) + "%")
             },
           }))),
         err ? react.createElement("div", { style: { fontSize: 12, color: "#b26a00", marginBottom: 8 } }, err) : null,
@@ -349,7 +352,7 @@ window.__ModuleLoader__.load({
                 "还没有已保存的账号。点下面「新增用户」并在横幅里登录第一个 FreePi 账号。")
             : react.createElement("div", null, rows),
         react.createElement("button", {
-          onClick: () => act("/freepi-lan/users/clear-active", {}, "当前令牌已备份并清空：横幅回到登录页，登录第二个账号即可"),
+          onClick: () => act(PROXY_BASE + '/__fp-users/clear-active', {}, "当前令牌已备份并清空：横幅回到登录页，登录第二个账号即可"),
           disabled: busy,
           style: {
             marginTop: 12, width: "100%",

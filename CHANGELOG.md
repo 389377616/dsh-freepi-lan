@@ -8,6 +8,15 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.4.2 — 2026-12-16
+
+### 修复 · Fixed
+
+**多用户配置页改走反代直连，绕开宿主路由注册的时序问题。** v0.4.1 设置页在部分宿主实例上 `HTTP 404`：面板 fetch 的 `/freepi-lan/users*` 同源路由由 host 半边注册，个别实例（旧引擎进程/路由注册时序）没注册上。现在面板直接请求反代 `http://<页面主机名>:8788/__fp-users*`——反代由 guard 保活、永远在线，不依赖宿主路由；反代绑定 0.0.0.0，手机经局域网访问同样可用（用页面主机名）。这些端点不返回令牌数据，反代加通配 CORS 头无泄露风险。
+
+Fixed the multi-user panel failing with HTTP 404 on some host instances: the panel now talks to the proxy directly (`http://<page host>:8788/__fp-users*`) instead of the host-half same-origin routes, which some instances never registered. The proxy is kept alive by guard and binds 0.0.0.0 (LAN access works via the page host name). These endpoints return no token data, so a wildcard CORS header carries no leak risk.
+
+---
 ## 0.4.1 — 2026-12-16
 
 ### 修复 · Fixed
