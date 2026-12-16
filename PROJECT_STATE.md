@@ -2,9 +2,11 @@
 
 ## 版本
 
-- GitHub 最新发布：**v0.4.5（设置页按钮修复，main + tag + Release + 双资产）**；v0.4.4 设置页修复已含其中
+- GitHub 最新发布：**v0.4.6（新增用户根因修复，main + tag + Release + 双资产）**；v0.4.4/0.4.5 已含其中
 - GitHub 上更早的 v0.3.10/11/12 均为守护进程与自指链接修复
-- 本地工作副本：**v0.4.5** —— 在 v0.4.0 之上：
+- 本地工作副本：**v0.4.6** —— 在 v0.4.0 之上：
+  - v0.4.6 新增用户根因修复（pollUsers 跨源被 CSP 拦 → 同源优先；横幅重载恢复）
+  - v0.4.5 按钮修复（跨源 POST 被 CSP 拦 → 同源优先；反代子路径前缀匹配）
   - v0.4.5 按钮修复（跨源 POST 被 CSP 拦 → 同源优先；反代子路径分发改前缀匹配；按钮文案澄清）
   - v0.4.4 设置页修复（Failed to fetch / 会话 ID 显示）：host 半边 `/freepi-lan/users*` →
   - v0.4.4 设置页修复（Failed to fetch / 会话 ID 显示）：host 半边 `/freepi-lan/users*` →
@@ -48,4 +50,6 @@
   `dsh-freepi-lan-v0.4.4.zip` + `dsh-freepi-lan.tgz`，release 页已验证）
 - [x] **推送 v0.4.5**（main + tag v0.4.5 + Release + 双资产，2026-12-16 22:55；
   POST 别名阈值实测通过）
+- [x] **推送 v0.4.6**（main + tag v0.4.6 + Release + 双资产，2026-12-16 23:20；
+  根因：pollUsers 活动用户检测跨源被 CSP 拦，横幅不重载导致会话被旧横幅重新认领）
 - [ ] host 半边改动生效需**引擎重启**（index.js 路径映射）；重启后实测设置页
