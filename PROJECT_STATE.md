@@ -2,9 +2,11 @@
 
 ## 版本
 
-- GitHub 最新发布：**v0.4.0（多用户模式，已推送 main + tag + Release）**；本地已到 **v0.4.4（设置页修复，待推送）**
+- GitHub 最新发布：**v0.4.5（设置页按钮修复，main + tag + Release + 双资产）**；v0.4.4 设置页修复已含其中
 - GitHub 上更早的 v0.3.10/11/12 均为守护进程与自指链接修复
-- 本地工作副本：**v0.4.4** —— 在 v0.4.0 之上：
+- 本地工作副本：**v0.4.5** —— 在 v0.4.0 之上：
+  - v0.4.5 按钮修复（跨源 POST 被 CSP 拦 → 同源优先；反代子路径分发改前缀匹配；按钮文案澄清）
+  - v0.4.4 设置页修复（Failed to fetch / 会话 ID 显示）：host 半边 `/freepi-lan/users*` →
   - v0.4.4 设置页修复（Failed to fetch / 会话 ID 显示）：host 半边 `/freepi-lan/users*` →
     `/__fp-users*` 路径映射；反代加路径别名兜底；顶层 `active` 三级兜底回填真名；
     client.js 操作按钮兜底 URL 拼接修复（详见 CHANGELOG 0.4.4）
@@ -44,4 +46,6 @@
   均 200，顶层 active=389377616），日志 404 绝迹
 - [x] **推送 v0.4.4**（main + tag v0.4.4 + Release，2026-12-16 21:22；资产双份
   `dsh-freepi-lan-v0.4.4.zip` + `dsh-freepi-lan.tgz`，release 页已验证）
+- [x] **推送 v0.4.5**（main + tag v0.4.5 + Release + 双资产，2026-12-16 22:55；
+  POST 别名阈值实测通过）
 - [ ] host 半边改动生效需**引擎重启**（index.js 路径映射）；重启后实测设置页
