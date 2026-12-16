@@ -8,6 +8,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.4.8 — 2026-12-17
+
+### 修复 · Fixed
+
+**面板操作没有任何执行反馈。** 成功提示原来也走错误槽（琥珀色），且 `act()` 结尾的 `load()` 会清空提示——成功消息一闪即逝，用户看到的就是「点了没反应」。现在成功绿色、失败琥珀色分开展示，操作结果在 `load()` 之后重新放回，至少停留到下次操作。
+
+The panel gave no feedback for actions: success notes reused the error slot (amber) and the trailing `load()` wiped them instantly. Success now shows in green, failures in amber, and the result is restored after `load()` so it stays visible.
+
+**反代加用户端点入口日志。** `/__fp-users*` 分支在主日志行之前提前 return，浏览器发来的请求在主日志里天然不可见——排查「点了没反应」时必须先照亮这一层（现在每次请求都打 `users-api` 行）。
+
+Entry logging for the proxy's user endpoints: that branch returns before the main log line, so browser requests were invisible in the log. Every request now logs a `users-api` line.
+
+---
+
 ## 0.4.7 — 2026-12-16
 
 ### 修复 · Fixed

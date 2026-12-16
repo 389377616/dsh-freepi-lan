@@ -267,8 +267,12 @@ window.__ModuleLoader__.load({
       const [data, setData] = react.useState(null)
       const [busy, setBusy] = react.useState(false)
       const [err, setErr] = react.useState("")
+      // v0.4.8：成功/失败分开——原来成功提示也走 err 槽（琥珀色），
+      // 用户分不清「执行了」还是「失败了」。成功绿色、失败琥珀色。
+      const [ok, setOk] = react.useState("")
       const load = react.useCallback(() => {
         setErr("")
+        setOk("")
         fetch(USERS_API, { cache: "no-store" })
           .then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
           .then(setData)
@@ -293,6 +297,9 @@ window.__ModuleLoader__.load({
 
       const act = async (path, body, note) => {
         setBusy(true); setErr("")
+        setOk("")
+        let res = null
+        let failed = false
         try {
           const post = (url) => fetch(url, {
             method: "POST",
@@ -300,7 +307,7 @@ window.__ModuleLoader__.load({
             body: JSON.stringify(body || {}),
             cache: "no-store",
           }).then((r) => r.json())
-          let res = await post(path)
+          res = await post(path)
           if (res?.ok === false) {
             // 同源路由没注册（个别实例）时走反代直连兜底。
             // v0.4.4：原来映射成 /__fp（真名 /__fp-users），且调用方传进来的可能是
@@ -310,14 +317,16 @@ window.__ModuleLoader__.load({
               : PROXY_BASE + path.replace(/^\/freepi-lan\/users/, "/__fp-users")
             res = await post(fb)
           }
-          if (res?.ok === false) setErr(res.error || "操作失败")
-          else if (note) setErr(note)
           // v0.4.7：切换/清空后立即重载横幅——不等 30 秒轮询，
           // 否则旧横幅拿旧令牌继续心跳，几秒内把会话重新认领回来。
           if (res?.ok !== false && /clear-active|switch/.test(path)) reloadBanners()
-        } catch (e) { setErr(String(e.message || e)) }
+        } catch (e) { setErr(String(e.message || e)); failed = true }
         setBusy(false)
         load()
+        // v0.4.8：load() 会清空提示，操作结果必须在 load 之后重新放回，
+        // 否则成功提示一闪即逝（用户看到的就是「点了没反应」）。
+        if (!failed && res?.ok === false) setErr(res.error || "操作失败")
+        else if (!failed && note) setOk(note)
       }
 
       const rows = (data?.users || []).map((u) =>
@@ -379,6 +388,7 @@ window.__ModuleLoader__.load({
             },
           }))),
         err ? react.createElement("div", { style: { fontSize: 12, color: "#b26a00", marginBottom: 8 } }, err) : null,
+        ok ? react.createElement("div", { style: { fontSize: 12, color: "#2e7d32", marginBottom: 8 } }, ok) : null,
         data == null && !err
           ? react.createElement("div", { style: { fontSize: 13, color: "#666", padding: 16 } }, "读取中…")
           : rows.length === 0

@@ -456,6 +456,9 @@ const server = http.createServer(async (req, res) => {
   // 多用户管理端点（v0.4.0）：配置页经插件 host 半身的同源路由 loopback 过来。
   // v0.4.2：同时支持浏览器直连（面板直接 fetch http://127.0.0.1:8788/__fp-users，
   // 绕过宿主路由注册的时序问题——不返回任何令牌数据，通配 CORS 无泄露风险）。
+  // v0.4.8：入口日志——这个分支在主日志行之前提前 return，浏览器发来的
+  // 请求在主日志里天然不可见，排查「点了没反应」时必须先照亮这一层。
+  if (logOn) console.log(new Date().toISOString(), 'users-api', req.method, req.url, req.headers.host || '')
   // v0.4.4：路径前缀别名——曾经的 bug 是客户端把宿主同源路由的路径
   // （/freepi-lan/users*）拼到反代地址上发过来，反代不认就转发上游吃了 404，
   // 前端表现为「Failed to fetch」且回落到会话 ID。这里统一归一成 /__fp-users*，
