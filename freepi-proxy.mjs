@@ -27,12 +27,26 @@ try {
   sessions = JSON.parse(readFileSync(STORE, 'utf8'))
 } catch { /* 首次运行 */ }
 
+// v0.4.12：清空会话后的墓碑。旧横幅 iframe 的 beat 心跳（带旧令牌）会在
+// clear-active 后 1~2 秒内把会话写回（remember 不区分主动清空与正常心跳），
+// 表现就是「点了新增用户有提示、横幅不出现、重启后旧令牌还在用」。墓碑期内
+// 该 install_id 的旧令牌心跳一律丢弃；新登录（令牌不同）放行并解除墓碑。
+// frame 重载（无会话）后 60 秒兜底解除。
+const tombstones = new Map() // install_id -> 被清空的旧令牌
+const TOMBSTONE_MS = 60_000
+
 const save = () => {
   try { writeFileSync(STORE, JSON.stringify(sessions), FILE_MODE) } catch { /* 只留内存 */ }
 }
 
 function remember(installId, token, handle) {
   if (!installId || !token) return
+  const tomb = tombstones.get(installId)
+  if (tomb !== undefined && tomb === token) {
+    if (logOn) console.log(new Date().toISOString(), 'session resurrect blocked (tombstone)', installId.slice(0, 8))
+    return // 刚被主动清空的会话，旧 iframe 的心跳一律丢弃
+  }
+  if (tomb !== undefined) tombstones.delete(installId) // 新令牌：解除墓碑，正常入账
   const prior = sessions[installId] || {}
   const changed = !(prior.token === token && (handle === undefined || prior.handle === handle))
   if (changed) {
@@ -161,10 +175,12 @@ function clearActive() {
   const id = activeInstallId()
   if (!id) return { ok: false, error: 'not-signed-in' }
   backupActive()
+  const oldToken = sessions[id]?.token
   delete sessions[id]
   save()
   stopBeat(id)
-  if (logOn) console.log(new Date().toISOString(), 'active session cleared (add-user flow)')
+  if (oldToken) tombstones.set(id, oldToken) // v0.4.12：墓碑期内旧令牌心跳丢弃
+  if (logOn) console.log(new Date().toISOString(), 'active session cleared (add-user flow)', id.slice(0, 8))
   return { ok: true }
 }
 
@@ -608,6 +624,11 @@ const server = http.createServer(async (req, res) => {
           up.on('error', () => { if (!res.writableEnded) res.destroy() })
           resolve()
           return
+        }
+        // v0.4.12：frame 重载且无会话（登录页形态）时解除该 install_id 的墓碑，
+        // 之后新登录的 beat 正常入账；墓碑期内的旧 iframe 心跳已被 remember 丢弃。
+        if (!shared && tombstones.has(queryId)) {
+          setTimeout(() => tombstones.delete(queryId), TOMBSTONE_MS)
         }
 
         const parts = []

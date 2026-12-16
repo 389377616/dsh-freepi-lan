@@ -8,6 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.4.12 — 2026-12-17
+
+### 修复 · Fixed
+
+**「新增用户」有成功提示但横幅不出现、重启后旧令牌还在用（桌面+手机两端实测坐实）。** 根因：clear-active 清空会话后，旧横幅 iframe 的 beat 心跳（带旧令牌）在 1~2 秒内把会话写回（remember 不区分主动清空与正常心跳）——日志时序铁证（clear-active → 1.4s 后 `session saved`），sessions.json 里会话始终在，横幅永远拿旧令牌。现在 clear-active 给被清会话记墓碑（install_id→旧令牌），remember 见同令牌心跳直接丢弃；新登录（令牌不同）放行并解除墓碑；frame 重载无会话后 60 秒兜底解除。
+
+"Add user" showed a success note but the banner never appeared and the old token kept working after a restart (confirmed on both desktop and mobile). Root cause: after clear-active deleted the session, the old banner iframe's beat heartbeat (with the old token) wrote the session back within 1~2 seconds — `remember` never distinguished an intentional clear from a normal heartbeat (log forensics: clear-active → `session saved` 1.4s later; sessions.json always kept the session, so the banner kept using the old token). clear-active now records a tombstone (install_id → old token); `remember` drops heartbeat beats carrying that exact token; a fresh login (different token) passes and lifts the tombstone; a frame reload without a session lifts it after 60s as a fallback.
+
+---
+
 ## 0.4.11 — 2026-12-17
 
 ### 修复 · Fixed
