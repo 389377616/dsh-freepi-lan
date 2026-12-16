@@ -42,5 +42,6 @@
 - [x] **推送 v0.4.0**（main + tag v0.4.0 + Release，已验证远端版本号）
 - [x] **v0.4.4 本地修复完成**：反代侧双路径直连验证通过（`/__fp-users` 与 `/freepi-lan/users`
   均 200，顶层 active=389377616），日志 404 绝迹
-- [ ] **推送 v0.4.4**（等用户确认；CHANGELOG 已写）
+- [x] **推送 v0.4.4**（main + tag v0.4.4 + Release，2026-12-16 21:22；资产双份
+  `dsh-freepi-lan-v0.4.4.zip` + `dsh-freepi-lan.tgz`，release 页已验证）
 - [ ] host 半边改动生效需**引擎重启**（index.js 路径映射）；重启后实测设置页
