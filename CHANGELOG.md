@@ -8,6 +8,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.4.7 — 2026-12-16
+
+### 修复 · Fixed
+
+**同一账号在列表里出现两次：会话行与池行重复。** 「新增用户」备份令牌进池后，横幅心跳又把同一令牌重新认领成活动会话；活动会话没记 handle，与池条目按 handle 匹配不上，于是同一条账号既作为「活动会话行」又作为「池行」出现两次。现在 `listUsers` 按令牌匹配活动会话与池条目，命中就把池条目标成 active，不再另起一行。
+
+Duplicate rows for the same account: after "add user" backs the token into the pool, the banner heartbeats re-claim the same token as the active session, which carries no handle — so it matched no pool entry by handle and the account appeared twice (session row + pool row). `listUsers` now matches the active session against pool entries by token and marks the pool entry active instead of adding a second row.
+
+**切换/清空后横幅立即重载，不等轮询。** v0.4.6 修好了活动用户变化检测，但清空会话后横幅要等 30 秒轮询才重载——旧横幅在此期间继续心跳，把刚清空的会话重新认领回来。现在「新增用户」和「切换」成功后立即重载横幅 iframe。
+
+The banner now reloads immediately after switch/clear-active instead of waiting for the 30s poll, so the old banner can't re-claim the session in between.
+
+---
+
 ## 0.4.6 — 2026-12-16
 
 ### 修复 · Fixed

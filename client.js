@@ -225,6 +225,13 @@ window.__ModuleLoader__.load({
     }
 
     let lastActive = null
+    /** 重载横幅 iframe：让横幅换用新令牌 / 回到登录页。 */
+    function reloadBanners() {
+      for (const f of bannerIframes()) {
+        try { f.contentWindow?.location?.reload() } catch { /* 跨源就算了 */ }
+        try { f.src = f.src } catch { /* 触发重载的兜底 */ }
+      }
+    }
     async function pollUsers() {
       try {
         // v0.4.6：原来直连跨源反代，被页面 CSP connect-src 'self' 拦掉——
@@ -240,10 +247,7 @@ window.__ModuleLoader__.load({
           const first = lastActive !== null // 首次只记录不动作，避免开机就刷一次横幅
           lastActive = active
           if (!first) {
-            for (const f of bannerIframes()) {
-              try { f.contentWindow?.location?.reload() } catch { /* 跨源就算了 */ }
-              try { f.src = f.src } catch { /* 触发重载的兜底 */ }
-            }
+            reloadBanners()
           }
         }
       } catch { /* 反代没起就跳过 */ }
@@ -308,6 +312,9 @@ window.__ModuleLoader__.load({
           }
           if (res?.ok === false) setErr(res.error || "操作失败")
           else if (note) setErr(note)
+          // v0.4.7：切换/清空后立即重载横幅——不等 30 秒轮询，
+          // 否则旧横幅拿旧令牌继续心跳，几秒内把会话重新认领回来。
+          if (res?.ok !== false && /clear-active|switch/.test(path)) reloadBanners()
         } catch (e) { setErr(String(e.message || e)) }
         setBusy(false)
         load()

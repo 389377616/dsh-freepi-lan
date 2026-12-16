@@ -223,17 +223,26 @@ async function listUsers() {
   }))
   // 活动会话还没登记进池（旧版保存的会话没有 handle）：作为一行显示，
   // 名字直接用上游返回的登录用户名；「新增用户」时入池。
+  // v0.4.7：去重——活动会话的令牌若已在池里（「新增用户」备份过），
+  // 就把池条目标成 active（按令牌匹配），不再另起一行，否则同一条账号
+  // 出现两次（会话行 + 池行）。
   const actId = activeInstallId()
   const act = sessions[actId]
-  if (act?.token && !pool.users[act.handle || ''] && !out.some((u) => u.active)) {
-    const q = await fetchQuota(act.token)
-    out.unshift({
-      handle: q?.handle || act.handle || `会话 ${String(actId).slice(0, 8)}`,
-      at: act.at || 0,
-      quota: q ? q.pct : null,
-      active: true,
-      unnamed: !q?.handle,
-    })
+  if (act?.token) {
+    const poolHit = out.find((u) => u.handle && pool.users[u.handle]?.token === act.token)
+    if (poolHit) {
+      poolHit.active = true
+      poolHit.at = act.at || poolHit.at
+    } else if (!out.some((u) => u.active)) {
+      const q = await fetchQuota(act.token)
+      out.unshift({
+        handle: q?.handle || act.handle || `会话 ${String(actId).slice(0, 8)}`,
+        at: act.at || 0,
+        quota: q ? q.pct : null,
+        active: true,
+        unnamed: !q?.handle,
+      })
+    }
   }
   out.sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0) || String(b.at).localeCompare(String(a.at)))
   // v0.4.4：顶层 active 之前直接取 sessions[actId].handle，旧版保存的会话没记 handle，
