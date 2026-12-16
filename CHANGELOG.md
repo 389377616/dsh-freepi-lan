@@ -8,6 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.4.6 — 2026-12-16
+
+### 修复 · Fixed
+
+**「新增用户」点了没反应的真正根因：活动用户变化检测从来没生效过。** v0.4.5 修好了按钮的跨源问题，但清空会话后横幅不重载——负责检测活动用户变化的 `pollUsers` 直连跨源反代，被页面 CSP `connect-src 'self'` 拦掉（和按钮同一个病），旧横幅拿着旧令牌继续心跳，几秒内把刚清空的会话重新认领回来，用户看到的就是「点了没反应、会话还在使用中」。现在 `pollUsers` 改同源优先（读取本来就走同源路由），失败才降级反代直连；活动用户一变就重载横幅 iframe，登录页正确出现。
+
+Root cause of "add user does nothing": the active-user change detector (`pollUsers`) also fetched cross-origin and was silently blocked by the page CSP, so the banner iframe never reloaded after clearing the session — the old banner kept heartbeating with the old token and re-claimed the session within seconds. It now reads same-origin first, reloading the banner whenever the active user changes.
+
+---
+
 ## 0.4.5 — 2026-12-16
 
 ### 修复 · Fixed

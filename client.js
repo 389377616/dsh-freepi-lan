@@ -227,7 +227,12 @@ window.__ModuleLoader__.load({
     let lastActive = null
     async function pollUsers() {
       try {
-        const r = await fetch(PROXY_BASE + '/__fp-users', { cache: "no-store" })
+        // v0.4.6：原来直连跨源反代，被页面 CSP connect-src 'self' 拦掉——
+        // 活动用户变化检测从来没生效过，「新增用户」清空会话后横幅不重载，
+        // 旧横幅拿着旧令牌继续心跳，几秒内把会话重新认领回来（表现就是
+        // 「点了没反应」）。改同源优先，失败才降级反代直连。
+        const r = await fetch(USERS_API, { cache: "no-store" })
+          .catch(() => fetch(PROXY_BASE + '/__fp-users', { cache: "no-store" }))
         if (!r.ok) return
         const d = await r.json()
         const active = d.active ?? null
