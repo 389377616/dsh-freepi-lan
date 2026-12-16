@@ -2,8 +2,9 @@
 
 ## 版本
 
-- GitHub 最新发布：**v0.3.12**（v0.3.10/11/12 均为守护进程与自指链接修复）
-- 本地工作副本：**v0.4.0（多用户模式，未推送）** —— 在 v0.3.12 之上新增：
+- GitHub 最新发布：**v0.4.0（多用户模式，已推送 main + tag + Release）**
+- GitHub 上更早的 v0.3.10/11/12 均为守护进程与自指链接修复
+- 本地工作副本：**v0.4.0（多用户模式，已推送 GitHub）** —— 在 v0.3.12 之上新增：
   - 用户池 `users.json`（handle → 令牌 + 额度快照 + 阈值），与活动会话 `sessions.json` 分离
   - 反代新增 `/__fp-users` 端点（list/switch/clear-active/remove/threshold）
   - host 半边新增同源路由 `/freepi-lan/users*`（loopback 反代，浏览器不接触令牌）
@@ -23,12 +24,12 @@
 
 - 本机安装副本为**市场可管理真实目录**（`profiles\desktop\node_modules\dsh-freepi-lan`，非 junction）
 - 依赖规格 `github:389377616/dsh-freepi-lan`（市场源，guard 的 isRemoteSpec 保护不接管）
-- 本地改动（v0.4.0）已同步进安装副本供实测；**推送 GitHub 前需用户确认**
+- 本地改动（v0.4.0）已推送 GitHub；安装副本内容一致，市场「更新」可从远端拉取
 
 ## 待办
 
 - [x] v0.3.6~v0.3.12 全部推送（main + tag + Release）
 - [x] 本机切市场可管理安装模式（junction → 真实目录）
 - [x] v0.4.0 多用户模式实现 + 本地验证（端点实测通过）
-- [ ] **推送 v0.4.0**（等用户确认；推送后安装副本从远端更新）
+- [x] **推送 v0.4.0**（main + tag v0.4.0 + Release，已验证远端版本号）
 - [ ] 引擎重启后实测设置页（设置 → FreePi 多用户）
