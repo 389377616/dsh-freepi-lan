@@ -622,6 +622,11 @@ const server = http.createServer(async (req, res) => {
             boot += `<script>try{localStorage.setItem('fp_session',${JSON.stringify(shared.token)})` +
               (shared.handle ? `;localStorage.setItem('fp_handle',${JSON.stringify(shared.handle)})` : '') +
               '}catch(e){}</script>\n'
+          } else {
+            // v0.4.11：会话被清空（「新增用户」/切换前清空）时必须清掉横幅 iframe
+            // 里残留的旧令牌——否则 clear-active 返回 ok:true，横幅 localStorage 仍
+            // 拿着旧 fp_session，登录页不出现、重启后还是旧账号在用（手机端实测）。
+            boot += `<script>try{localStorage.removeItem('fp_session');localStorage.removeItem('fp_handle')}catch(e){}</script>\n`
           }
           // 额度角标：原地补在账号区后面，显示「handle 剩余 30%」
           if (badgeJs) boot += `<script src="${BADGE_PATH}"></script>\n`

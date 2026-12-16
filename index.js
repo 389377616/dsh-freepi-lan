@@ -250,14 +250,27 @@ export async function apply(ctx, config = {}) {
       }
       const usersRoute = (path, method) => web.effect(() => web.webServer.register({
         kind: 'exact', path,
-        resource: async (request, peer) => {
-          const refused = peer === undefined ? web.connection.requestRejection(request) : undefined
-          if (refused !== undefined) return new Response(null, { status: refused, headers: { 'cache-control': 'no-store' } })
+        // v0.4.11：改 handler 注册（不再是 resource）。根因（2026-12-17 宿主源码坐实）：
+        // dsh-host-webserver 的 serveResource 只放行 GET/HEAD，POST 在到达插件前
+        // 就被 WebServer 以 405 拦掉——resource 路由的 POST 永远到不了这里。
+        // 另：requestRejection 在桌面引擎 0.3.0-rc.2 已被官方移除（升级指南
+        // v0.2.2-rc.2 明确列出），旧调用是死代码。改用 handler + auth:'required'：
+        // 认证统一由 WebServer 的 webserver/authorize bail 完成（桌面 cookie 与
+        // 网页 cookie 走同一套 connection.authentication），POST 直达 usersApi。
+        // 写操作响应只有状态 JSON、不含任何 FreePi 令牌，放行无泄露面。
+        auth: 'required',
+        handler: async (req, res, peer) => {
+          if (peer === undefined) { res.writeHead(401, { 'cache-control': 'no-store' }); res.end(); return }
           let body
           if (method === 'POST') {
-            try { body = Buffer.from(await request.arrayBuffer()) } catch { body = undefined }
+            const chunks = []
+            for await (const chunk of req) chunks.push(chunk)
+            body = Buffer.concat(chunks)
           }
-          return usersApi(path, { method, body: body && body.length ? body : undefined })
+          const result = await usersApi(path, { method, body: body && body.length ? body : undefined })
+          res.writeHead(result.status, Object.fromEntries(result.headers))
+          if (result.body) { for await (const chunk of result.body) res.write(chunk) }
+          res.end()
         },
       }), `freepi-lan: ${path} route`)
       usersRoute('/freepi-lan/users', 'GET')

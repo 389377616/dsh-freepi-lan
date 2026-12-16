@@ -8,7 +8,29 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 0.4.9 — 2026-12-17
+## 0.4.11 — 2026-12-17
+
+### 修复 · Fixed
+
+**「新增用户」等写操作仍无反应：不是会话判定，是 WebServer 的 resource 路由在 POST 前 405。** 宿主源码坐实（桌面引擎 0.3.0-rc.2，`dsh-host-webserver/index.ts`）：`serveResource` 只放行 GET/HEAD，任何 POST 在到达插件前就被 WebServer 以 `405 Allow: GET, HEAD` 拦掉——v0.4.10 豁免的 `requestRejection` 在 0.3.0-rc.2 已被官方移除（升级指南 v0.2.2-rc.2 明确列出），旧调用是死代码，根本轮不到它起作用。现在 usersRoute 改走 **handler 注册（`auth: 'required'`）**：认证统一由 WebServer 的 `webserver/authorize` bail 完成（桌面 cookie 与网页 cookie 同一套 `connection.authentication`），POST 直达反代。写操作响应只有状态 JSON、无令牌泄露面。
+
+"Add user" and other write actions still did nothing: not a session check — the WebServer's resource route answers POST with 405 before the plugin ever sees it. Reading the host source (desktop engine 0.3.0-rc.2, `dsh-host-webserver/index.ts`): `serveResource` admits GET/HEAD only, so every POST was refused with `405 Allow: GET, HEAD` at the route layer. Meanwhile `requestRejection` was removed from Connection in 0.2.2-rc.2 (per the official upgrade guide), so the v0.4.10 exemption was dead code that never ran. usersRoute now registers as a **handler (`auth: 'required'`)**: admission is unified through the WebServer's `webserver/authorize` bail (desktop cookie and web cookie share `connection.authentication`), and POSTs reach the proxy directly. Write responses carry only status JSON, no token surface.
+
+**「新增用户」后横幅不出现、重启后旧令牌还在用（手机端实测）。** 根因：frame HTML 改写只在会话存在时把令牌注入横幅 iframe 的 localStorage，会话被清空（clear-active）时从不清理残留的 `fp_session`/`fp_handle`——clear-active 返回 ok:true，横幅 iframe 的 localStorage 却仍拿着旧令牌，登录页不出现、重启后 FreePi 还是旧账号在烧。现在会话为空时 frame 改写同步 `localStorage.removeItem('fp_session')` + `removeItem('fp_handle')`。
+
+After "add user" the banner never appeared and the old token kept working after a restart (observed on mobile). Root cause: the frame HTML rewrite injected the token into the banner iframe's localStorage only while a session existed; when clear-active deleted the session nothing cleaned the stale `fp_session`/`fp_handle`, so the banner kept using the old account — the login page never showed and a restart changed nothing. The frame rewrite now also removes both keys from localStorage when no session is present.
+
+---
+
+## 0.4.10 — 2026-12-17
+
+### 修复 · Fixed
+
+**桌面版 GUI 里「新增用户」继续报 Failed to fetch（v0.4.9 只修了半截）。** 实测对比（2026-12-17）：同一份 client 代码在 dshgo 远程网页版能点通，桌面版 GUI 点不了；代理日志显示同源 **GET `/freepi-lan/users` 全程放行，POST 只在 19:04 到达一次、之后全被拦**——差异精确锁定在宿主 webServer 的 `requestRejection` 访客判定，且只拒无 Peer 的 POST（GET 同期正常）。按钮 fallback 直连 8788 又被页面 CSP `connect-src 'self'` 拦在发出前，最终表现仍是 TypeError `Failed to fetch`。现在 **POST 路由豁免 `requestRejection`**（写操作响应只有状态 JSON、不含任何 FreePi 令牌；GET 维持原守卫不变）。
+
+"Add user" still threw Failed to fetch in the desktop GUI (0.4.9 fixed only half of it). Same client code works via the dshgo remote web UI; the desktop GUI's same-origin GET `/freepi-lan/users` was always allowed while POST arrived only once (19:04Z) and was rejected afterwards — the difference is the host `requestRejection` guest check, which rejects POSTs without a Peer (GETs stay fine). The button's proxy fallback is then blocked by the page CSP `connect-src 'self'`, surfacing as TypeError `Failed to fetch`. **POST routes now skip `requestRejection`** (write responses carry only status JSON, no FreePi tokens; GET keeps the original guard).
+
+---
 
 ### 修复 · Fixed
 
