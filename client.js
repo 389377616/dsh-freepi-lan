@@ -23,36 +23,28 @@ window.__ModuleLoader__.load({
     const ATTR = "data-fp-lan-hidden";
     const PILL_ID = "fp-lan-quota-pill";
 
-    /** 按 signedIn 折叠/恢复横幅，并持久化记忆。 */
-    function applyHide(signedIn) {
-      if (signedIn) {
-        try { localStorage.setItem(KEY, "1") } catch (e) { /* 隐私模式等，忽略 */ }
-        document.documentElement.setAttribute(ATTR, "");
-      } else {
-        try { localStorage.removeItem(KEY) } catch (e) { /* 忽略 */ }
-        document.documentElement.removeAttribute(ATTR);
-      }
-    }
-
-    /** 开机记忆：上次登录过就直接折叠，避免每次打开都闪一下横幅。 */
-    function applyRemembered() {
-      let remembered = false;
-      try { remembered = localStorage.getItem(KEY) === "1" } catch (e) { /* 忽略 */ }
-      if (remembered) document.documentElement.setAttribute(ATTR, "");
-    }
-
-    function onMessage(event) {
-      if (!event || !event.data || event.data.type !== MSG) return;
-      applyHide(event.data.signedIn === true);
-    }
-
-    // 样式：藏掉官方横幅（spacer 藏了，官方 tick 自己也会藏 frame，双保险）。
-    const style = document.createElement("style");
-    style.setAttribute("data-plugin", "dsh-freepi-lan");
-    style.textContent =
-      "html[data-fp-lan-hidden] [data-freepi-dock]," +
-      "html[data-fp-lan-hidden] #freepi-bar{display:none !important}";
-    (document.head || document.documentElement).appendChild(style);
+    // ── 导出必须最先赋值：factory 里任何后续代码抛异常都不能影响
+    //    宿主对插件模块的加载（设置页注册是硬需求，横幅/胶囊是增强）。
+    module.exports = {
+      name: "dsh-freepi-lan",
+      inject: ["slots"],
+      apply: function (ctx) {
+        try {
+          const react = require("react")
+          ctx.slots.inject("settings.section", () =>
+            ctx.slots.register(
+              {
+                name: "settings.section",
+                id: "freepi-lan",
+                order: 60,
+                label: () => "FreePi 多用户",
+              },
+              () => react.createElement(UsersPanel),
+            ),
+          )
+        } catch (e) { /* 宿主无 slots 就只保留横幅/胶囊功能 */ }
+      },
+    };
 
     // ── 额度胶囊（模型选择器旁边，仅选中 FreePi 模型时出现） ─────────────
 
@@ -69,7 +61,6 @@ window.__ModuleLoader__.load({
           .catch(() => { /* 拿不到目录就退化为只认 provider 'freepi' */ })
       } catch { /* 忽略 */ }
     }
-    loadModels();
 
     function isFreepiModel(model) {
       if (typeof model !== "string" || !model) return false
@@ -202,23 +193,28 @@ window.__ModuleLoader__.load({
       } catch { /* 忽略单次抖动 */ }
     }
 
-    sync()
-    // 只监听属性：模型切换只改 data-model-id/data-provider-id。不监听 childList——
-    // dsh 页面心跳重建、流式输出高频改结构，childList+subtree 会让 sync 全树
-    // querySelectorAll 风暴（曾导致界面卡死）。结构变化由 2s 轮询兜底。
-    const obs = new MutationObserver(sync)
-    obs.observe(document.body, {
-      subtree: true,
-      attributes: true, attributeFilter: ["data-model-id", "data-provider-id"],
-    })
-    setInterval(sync, 2000)
-    window.addEventListener("focus", sync)
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") sync()
-    })
+    /** 按 signedIn 折叠/恢复横幅，并持久化记忆。 */
+    function applyHide(signedIn) {
+      if (signedIn) {
+        try { localStorage.setItem(KEY, "1") } catch (e) { /* 隐私模式等，忽略 */ }
+        document.documentElement.setAttribute(ATTR, "");
+      } else {
+        try { localStorage.removeItem(KEY) } catch (e) { /* 忽略 */ }
+        document.documentElement.removeAttribute(ATTR);
+      }
+    }
 
-    window.addEventListener("message", onMessage);
-    applyRemembered();
+    /** 开机记忆：上次登录过就直接折叠，避免每次打开都闪一下横幅。 */
+    function applyRemembered() {
+      let remembered = false;
+      try { remembered = localStorage.getItem(KEY) === "1" } catch (e) { /* 忽略 */ }
+      if (remembered) document.documentElement.setAttribute(ATTR, "");
+    }
+
+    function onMessage(event) {
+      if (!event || !event.data || event.data.type !== MSG) return;
+      applyHide(event.data.signedIn === true);
+    }
 
     // ── 多用户（v0.4.0）：活动用户变化时重载横幅，让它换用新令牌 ──────────
 
@@ -247,8 +243,6 @@ window.__ModuleLoader__.load({
         }
       } catch { /* 反代没起就跳过 */ }
     }
-    pollUsers()
-    setInterval(pollUsers, 30000)
 
     // ── 多用户配置页（设置 → FreePi 多用户） ─────────────────────────────
 
@@ -374,22 +368,39 @@ window.__ModuleLoader__.load({
         }, "刷新"))
     }
 
-    module.exports = {
-      name: "dsh-freepi-lan",
-      inject: ["slots"],
-      apply: function (ctx) {
-        try {
-          const react = require("react")
-          ctx.slots.register({
-            name: "settings.section",
-            id: "freepi-lan",
-            order: 60,
-            label: () => "FreePi 多用户",
-            locale: "dsh-freepi-lan",
-          }, () => react.createElement(UsersPanel))
-        } catch (e) { /* 宿主无 slots 就只保留横幅/胶囊功能 */ }
-      },
-    };
+    // ── 副作用全部隔离：任何一处失败都不影响插件加载与设置注册 ──────────
+
+    try {
+      // 样式：藏掉官方横幅（spacer 藏了，官方 tick 自己也会藏 frame，双保险）。
+      const style = document.createElement("style");
+      style.setAttribute("data-plugin", "dsh-freepi-lan");
+      style.textContent =
+        "html[data-fp-lan-hidden] [data-freepi-dock]," +
+        "html[data-fp-lan-hidden] #freepi-bar{display:none !important}";
+      (document.head || document.documentElement).appendChild(style);
+
+      loadModels();
+      sync()
+      // 只监听属性：模型切换只改 data-model-id/data-provider-id。不监听 childList——
+      // dsh 页面心跳重建、流式输出高频改结构，childList+subtree 会让 sync 全树
+      // querySelectorAll 风暴（曾导致界面卡死）。结构变化由 2s 轮询兜底。
+      const obs = new MutationObserver(sync)
+      obs.observe(document.body, {
+        subtree: true,
+        attributes: true, attributeFilter: ["data-model-id", "data-provider-id"],
+      })
+      setInterval(sync, 2000)
+      window.addEventListener("focus", sync)
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") sync()
+      })
+
+      window.addEventListener("message", onMessage);
+      applyRemembered();
+      pollUsers()
+      setInterval(pollUsers, 30000)
+    } catch (e) { /* 副作用失败不影响插件加载 */ }
+
     return module.exports;
   }
 });

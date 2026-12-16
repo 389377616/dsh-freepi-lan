@@ -8,6 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.4.1 — 2026-12-16
+
+### 修复 · Fixed
+
+**修复设置页不显示：插件模块加载顺序问题。** v0.4.0 的 client.js 把 DOM 副作用代码（样式注入、观察器、轮询）放在模块导出赋值之前，factory 中途任何异常都会中断整个插件加载，`settings.section` 注册根本没执行到——表现就是设置里没有「FreePi 多用户」。现在导出与 `apply` 注册放最前，副作用全部包 try/catch 隔离，任何一处失败都不影响插件加载与设置注册。
+
+Fixed the settings section not appearing: v0.4.0's client.js ran DOM side-effect code before the module export assignment, so any exception mid-factory aborted the whole plugin load and the `settings.section` registration never ran. The export and `apply` registration now come first; all side effects are wrapped in try/catch so nothing can break plugin loading or settings registration.
+
+---
+
 ## 0.4.0 — 2026-12-16
 
 ### 新增 · Added
