@@ -8,6 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.4.14 — 2026-12-17
+
+### 修复 · Fixed
+
+**「切换」到别的用户后刷新又变回原账号（桌面实测）。** 根因与 0.4.12 同源：切换时旧横幅 iframe 的 beat 心跳（带旧令牌）在切回后把会话写回原账号——switchUser 只换了会话令牌，从不挡旧令牌心跳。现在切换时给旧令牌记墓碑（同 install_id 的旧令牌 beat 丢弃，新令牌放行），frame 重载无会话后 60 秒兜底解除。
+
+"Switching" to another user then refreshing reverted to the original account (desktop). Same root cause as 0.4.12: the old banner iframe's beat heartbeat (with the old token) wrote the session back to the original account after the switch — switchUser only swapped the session token and never blocked the old-token heartbeat. It now records a tombstone for the old token on switch (beats carrying it are dropped; the new token passes), lifted after a session-less frame reload or 60s.
+
+---
+
 ## 0.4.13 — 2026-12-17
 
 ### 修复 · Fixed

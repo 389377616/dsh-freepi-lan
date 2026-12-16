@@ -189,6 +189,11 @@ function switchUser(handle) {
   const u = pool.users[handle]
   if (!u?.token) return { ok: false, error: 'unknown-user' }
   const id = activeInstallId() || u.installId
+  // v0.4.14：切换时给旧令牌记墓碑——旧横幅 iframe 的 beat（旧令牌）会在
+  // 切换后把会话写回旧账号（实测：切到 389377616 后又被 dba1796 的心跳写回）。
+  // 新令牌（切换目标）放行并解除墓碑；frame 重载（无会话）后 60 秒兜底解除。
+  const oldToken = sessions[id]?.token
+  if (oldToken && oldToken !== u.token) tombstones.set(id, oldToken)
   sessions[id] = { token: u.token, handle: u.handle, at: u.at || Date.now() }
   save()
   startBeat(id)
