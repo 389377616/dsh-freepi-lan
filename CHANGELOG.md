@@ -8,6 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.4.13 — 2026-12-17
+
+### 修复 · Fixed
+
+**登录新账号后，设置界面仍显示老用户「使用中」，新账号不出现（桌面实测）。** 根因：登录 claim 不带 handle，remember 保留会话里旧的 handle，listUsers 的活动会话分支只做了显示层 unshift、从没把新账号登记进用户池——池里只有老账号，新账号的真名（dba1796）拿不到，设置界面按 handle 匹配永远看到老用户。现在活动会话真名与池对不上时，listUsers 先 fetchQuota 拿真名 → reconcilePool 登记进池 → 更新会话记录再显示。
+
+"After logging in as a new account the settings panel still showed the old user as active and the new account never appeared (desktop). Root cause: the login claim carries no handle, so `remember` kept the session's old handle, and listUsers' active-session branch only unshifted a display row — it never registered the fresh account into the user pool. The pool kept only the old account, so the panel matched by handle and always showed the old user. listUsers now fetches the true handle, calls reconcilePool to register it, updates the session record, then renders.
+
+---
+
 ## 0.4.12 — 2026-12-17
 
 ### 修复 · Fixed

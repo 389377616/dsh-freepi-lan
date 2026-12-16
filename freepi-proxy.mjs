@@ -245,14 +245,35 @@ async function listUsers() {
   const actId = activeInstallId()
   const act = sessions[actId]
   if (act?.token) {
+    // v0.4.13：活动会话真名与池条目对不上（新登录的账号没登记进池）时，
+    // 先把新账号登记进池，再显示——否则设置界面只看到老用户「使用中」，
+    // 新用户永远不出现（实测：登录 dba1796 后池里仍只有 389377616）。
+    const q = await fetchQuota(act.token)
+    if (q?.handle && q.handle !== act.handle) {
+      reconcilePool(actId, act.token, q.handle)
+      act.handle = q.handle
+      save()
+    }
     const poolHit = out.find((u) => u.handle && pool.users[u.handle]?.token === act.token)
     if (poolHit) {
       poolHit.active = true
       poolHit.at = act.at || poolHit.at
     } else if (!out.some((u) => u.active)) {
-      const q = await fetchQuota(act.token)
       out.unshift({
         handle: q?.handle || act.handle || `会话 ${String(actId).slice(0, 8)}`,
+        at: act.at || 0,
+        quota: q ? q.pct : null,
+        active: true,
+        unnamed: !q?.handle,
+      })
+    }
+    // v0.4.13：池登记后老条目的 active 标记是按旧 handle 算的，重算一遍，
+    // 并把新登记的条目补进显示列表（out 在 actId 处理之前构建，新条目不在里面）。
+    const trueActive = act.handle
+    for (const u of out) u.active = u.handle === trueActive
+    if (!out.some((u) => u.handle === trueActive)) {
+      out.unshift({
+        handle: trueActive,
         at: act.at || 0,
         quota: q ? q.pct : null,
         active: true,
