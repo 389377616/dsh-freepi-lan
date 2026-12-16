@@ -454,7 +454,9 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/freepi-lan/users' || url.pathname.startsWith('/freepi-lan/users/')) {
     url.pathname = '/__fp-users' + url.pathname.slice('/freepi-lan/users'.length)
   }
-  if (url.pathname === '/__fp-users') {
+  // v0.4.5：改成前缀匹配——别名归一化后子路径（/__fp-users/switch 等）
+  // 也必须落进这个分发块，精确地 === 会把子路径放行给上游吃 404。
+  if (url.pathname === '/__fp-users' || url.pathname.startsWith('/__fp-users/')) {
     const readBodyJson = () => new Promise((resolve) => {
       const chunks = []
       req.on('data', (c) => chunks.push(c))

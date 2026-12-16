@@ -8,6 +8,24 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## 0.4.5 — 2026-12-16
+
+### 修复 · Fixed
+
+**设置页操作按钮点了没反应：跨源请求被页面 CSP 拦掉。** 「切换」「删除」「阈值」「新增用户」四个按钮原来直接打跨源反代（`http://<页面主机名>:8788/__fp-users*`），而宿主页面 CSP 是 `connect-src 'self'`，跨源请求被浏览器静默拦掉——日志里根本没有 POST 记录，表现就是「点了没反应」（面板读取走的是同源路由，所以页面能加载、读得到，写却不动）。现在按钮全部改同源优先（`/freepi-lan/users*`），同源路由失败时 `act()` 内部自动降级反代直连（v0.4.4 已修好映射与绝对 URL 拼接）。
+
+Fixed the settings-panel action buttons doing nothing: they posted cross-origin to the proxy while the host page's CSP is `connect-src 'self'`, so the browser silently blocked every POST (no log records at all) even though the panel's reads worked fine via same-origin routes. All four buttons now use same-origin routes first, falling back to the proxy only if the route is missing.
+
+**反代子路径分发改为前缀匹配。** v0.4.4 的路径别名把 `/freepi-lan/users/switch` 归一成 `/__fp-users/switch`，但外层分发仍是精确匹配 `=== '/__fp-users'`，子路径被放行给上游吃 404。改成前缀匹配后，别名路径与原生路径的所有子端点（switch/clear-active/remove/threshold）都能命中。
+
+Prefix-match dispatch in the proxy: the v0.4.4 alias normalized `/freepi-lan/users/switch` to `/__fp-users/switch`, but the outer check was an exact `=== '/__fp-users'`, so sub-paths fell through to the upstream 404. Now all sub-endpoints resolve via both the alias and native paths.
+
+**「新增用户」按钮文案澄清。** 原提示「当前令牌已备份并清空」有歧义——清空的只是活动会话，令牌先备份进用户池，账号本身留在池里可随时切回（彻底删除是每行红色「删除」）。提示改为「当前令牌已备份进用户池：横幅回到登录页，登录第二个账号即可；原账号留在池里可随时切回」。
+
+Clearer wording on the "add user" button: what gets cleared is only the active session — the token is backed into the pool first and the account stays switchable (hard deletion is the red per-row "删除" button).
+
+---
+
 ## 0.4.4 — 2026-12-16
 
 ### 修复 · Fixed
