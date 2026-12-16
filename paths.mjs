@@ -77,6 +77,17 @@ export const GUARD_LOG = join(LOG_DIR, 'freepi-lan-guard.log')
 export const PAIRING_LOG = join(LOG_DIR, 'freepi-lan-pairing.log')
 
 /**
+ * 多用户池（v0.4.0）：每个登录过的 FreePi 账号一个条目（handle 作键），
+ * 存令牌 + 缓存的额度快照 + 低额度切换阈值。与 sessions.json（当前活动会话）
+ * 分开放：活动会话只有一份，用户池可以攒多个，随时切换。
+ */
+export const USERS_STORE = (() => {
+  const env = process.env.FREEPI_USERS_STORE
+  if (typeof env === 'string' && env.trim() !== '') return resolve(env)
+  return isWritable(HERE) ? join(HERE, 'users.json') : join(LOG_DIR, 'users.json')
+})()
+
+/**
  * 会话令牌落盘位置。
  * 放插件目录里，保证「插件在哪，令牌就在哪」，跟 DSH_HOME 挪位置也不会丢。
  * 插件目录不可写时退回 LOG_DIR。

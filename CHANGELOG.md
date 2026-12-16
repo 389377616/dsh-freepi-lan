@@ -8,15 +8,16 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 0.3.12 — 2026-12-12
+## 0.4.0 — 2026-12-16
 
-### 修复 · Fixed
+### 新增 · Added
 
-**依赖守卫不再强制把远端源声明改回 link:。** 用户把插件切到远端发布源（github: / https: / git+）后，guard 每 5 秒把声明强制改回本地 link:，导致 `pnpm outdated` 永远发现不了新版、升级通道被守卫自己堵死。现在远端源声明（github:/https:/git+ 前缀）一律尊重用户选择，只对本地 link: 形态做自愈。
+**多用户模式：一台设备轮换多个 FreePi 账号用额度，设置页统一管理。** 新增用户池（users.json，与活动会话分开）：每个登录过的账号按 handle 存令牌 + 额度快照。设置里新增「FreePi 多用户」分区：列出所有账号（用户名 + 剩余额度 + 使用中标记），支持一键切换活动用户（切换即用该账号的额度，横幅自动换令牌）、删除用户、以及「新增用户」——把当前令牌备份进池后清空活动会话，横幅回到登录页，登录第二个账号即攒下两个令牌，可随时切回（清空不是删除，留着备用）。**低额度自动切换**：反代每 60 秒核一次活动用户额度，低于设定阈值（默认 10%，设置页可调）就自动切到池里额度最高的账号，令牌一直烧着不用人盯。
 
-Dependency guard no longer force-rewrites remote-source specs (github:/https:/git+) back to local `link:` — previously it pinned the declaration every 5 seconds, hiding newer versions from `pnpm outdated` and blocking the upgrade path. Remote specs are respected; only local link: forms are healed.
+Multi-user mode: rotate several FreePi accounts on one device, managed from Settings. A user pool (users.json, separate from the active session) stores each signed-in account's token and quota snapshot. The new "FreePi 多用户" settings section lists all accounts (handle + remaining quota + active marker) with one-click switching (the banner picks up the new token), user removal, and "add user" — backs up the current token into the pool, clears the active session, and the banner returns to the login page; signing in with a second account leaves two tokens that can be switched back and forth at any time (clearing is not deleting — the token stays for later). Low-quota auto-switch: the proxy checks the active account's quota every 60s and switches to the pooled account with the highest quota once it drops below a threshold (default 10%, adjustable in the settings page).
 
 ---
+
 ## 0.3.11 — 2026-12-12
 
 ### 修复 · Fixed

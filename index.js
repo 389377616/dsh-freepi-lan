@@ -225,6 +225,43 @@ export async function apply(ctx, config = {}) {
         },
       }), 'freepi-lan: quota route')
 
+      // 多用户管理（v0.4.0）：配置页经这些同源路由操作反代的 /__fp-users 端点，
+      // 浏览器只跟 dsh 同源通信，令牌不出反代进程。
+      const PROXY_API = `http://127.0.0.1:${port}`
+      const usersApi = async (path, init) => {
+        try {
+          const res = await fetch(PROXY_API + path, {
+            ...init,
+            headers: { 'content-type': 'application/json', ...(init?.headers || {}) },
+          })
+          return new Response(await res.text(), {
+            status: res.status,
+            headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+          })
+        } catch {
+          return new Response(JSON.stringify({ ok: false, error: 'proxy-unreachable' }), {
+            status: 502, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
+          })
+        }
+      }
+      const usersRoute = (path, method) => web.effect(() => web.webServer.register({
+        kind: 'exact', path,
+        resource: async (request, peer) => {
+          const refused = peer === undefined ? web.connection.requestRejection(request) : undefined
+          if (refused !== undefined) return new Response(null, { status: refused, headers: { 'cache-control': 'no-store' } })
+          let body
+          if (method === 'POST') {
+            try { body = Buffer.from(await request.arrayBuffer()) } catch { body = undefined }
+          }
+          return usersApi(path, { method, body: body && body.length ? body : undefined })
+        },
+      }), `freepi-lan: ${path} route`)
+      usersRoute('/freepi-lan/users', 'GET')
+      usersRoute('/freepi-lan/users/switch', 'POST')
+      usersRoute('/freepi-lan/users/clear-active', 'POST')
+      usersRoute('/freepi-lan/users/remove', 'POST')
+      usersRoute('/freepi-lan/users/threshold', 'POST')
+
       // FreePi 插件在它自己的 apply 里注册路由，先后顺序不保证，所以轮询到它出现为止。
       const timer = setInterval(() => {
         try {

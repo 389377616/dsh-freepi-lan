@@ -1,14 +1,17 @@
-// dsh-freepi-lan 浏览器半身：
+// dsh-freepi-lan 浏览器半身（v0.4.0）：
 //   1. 登录后自动折叠 FreePi 横幅（折叠方式与 0.3.x 一致）。
 //   2. 额度读数显示在「模型选择器旁边」：观察到选择器 trigger 里的
 //      span[data-model-id] 变成 FreePi 模型（provider id 为 freepi，或模型 id
 //      命中 FreePi 目录）时，把「FreePi 剩余 N%」胶囊直接插到选择器按钮
 //      旁边（纯 DOM 注入，与 frame 内 badge.js 同款模式，不走 React 槽位）；
-//      切到其他模型即移除。dsh 源码级确认的结构：ModelSelect.tsx 的
-//      renderModelLabel 在 trigger 按钮里渲染 span[data-provider-id][data-model-id]。
+//      切到其他模型即移除。
+//   3. 多用户配置页（v0.4.0）：设置里注册「FreePi 多用户」分区——列出已登录
+//      的 FreePi 账号（handle + 剩余额度），支持切换活动用户、新增用户
+//      （清空当前令牌 → 横幅回登录页 → 登录第二个账号）、删除用户、
+//      低额度自动切换阈值。
 // 与服务器半身的约定：
-//   同源路由 /freepi-lan/quota 由插件 host 半边注册，用反代存的会话令牌替
-//   浏览器问上游，浏览器不接触令牌。
+//   同源路由 /freepi-lan/quota 与 /freepi-lan/users* 由插件 host 半边注册，
+//   用反代存的会话令牌替浏览器问上游，浏览器不接触令牌。
 window.__ModuleLoader__.load({
   id: "dsh-freepi-lan",
   factory: (require) => {
@@ -217,7 +220,176 @@ window.__ModuleLoader__.load({
     window.addEventListener("message", onMessage);
     applyRemembered();
 
-    module.exports = { name: "dsh-freepi-lan", inject: [], apply: function () {} };
+    // ── 多用户（v0.4.0）：活动用户变化时重载横幅，让它换用新令牌 ──────────
+
+    /** 横幅 iframe：官方容器是 #freepi-bar 或 [data-freepi-dock]。 */
+    function bannerIframes() {
+      const holders = document.querySelectorAll("#freepi-bar iframe, [data-freepi-dock] iframe")
+      return [...holders].filter((f) => f.src && /8788|freepi/i.test(f.src))
+    }
+
+    let lastActive = null
+    async function pollUsers() {
+      try {
+        const r = await fetch("/freepi-lan/users", { cache: "no-store" })
+        if (!r.ok) return
+        const d = await r.json()
+        const active = d.active ?? null
+        if (active !== lastActive) {
+          const first = lastActive !== null // 首次只记录不动作，避免开机就刷一次横幅
+          lastActive = active
+          if (!first) {
+            for (const f of bannerIframes()) {
+              try { f.contentWindow?.location?.reload() } catch { /* 跨源就算了 */ }
+              try { f.src = f.src } catch { /* 触发重载的兜底 */ }
+            }
+          }
+        }
+      } catch { /* 反代没起就跳过 */ }
+    }
+    pollUsers()
+    setInterval(pollUsers, 30000)
+
+    // ── 多用户配置页（设置 → FreePi 多用户） ─────────────────────────────
+
+    const USERS_API = "/freepi-lan/users"
+    const pctColor = (pct) => (pct === null ? "#999" : pct <= 10 ? "#c62828" : pct <= 30 ? "#b26a00" : "#2e7d32")
+
+    function UsersPanel() {
+      const react = require("react")
+      const [data, setData] = react.useState(null)
+      const [busy, setBusy] = react.useState(false)
+      const [err, setErr] = react.useState("")
+      const load = react.useCallback(() => {
+        setErr("")
+        fetch(USERS_API, { cache: "no-store" })
+          .then((r) => (r.ok ? r.json() : Promise.reject(new Error("HTTP " + r.status))))
+          .then(setData)
+          .catch((e) => setErr(String(e.message || e)))
+      }, [])
+      react.useEffect(() => {
+        load()
+        const t = setInterval(load, 30000)
+        return () => clearInterval(t)
+      }, [load])
+
+      const post = (path, body) =>
+        fetch(path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body || {}),
+          cache: "no-store",
+        }).then((r) => r.json())
+
+      const act = async (path, body, note) => {
+        setBusy(true); setErr("")
+        try {
+          const res = await post(path, body)
+          if (res?.ok === false) setErr(res.error || "操作失败")
+          else if (note) setErr(note)
+        } catch (e) { setErr(String(e.message || e)) }
+        setBusy(false)
+        load()
+      }
+
+      const rows = (data?.users || []).map((u) =>
+        react.createElement("div", {
+          key: u.handle,
+          style: {
+            display: "flex", alignItems: "center", gap: 8,
+            padding: "8px 10px", borderRadius: 8,
+            border: `1px solid ${u.active ? "#2e7d32" : "var(--dsw-alias-border-tertiary,#e5e8ee)"}`,
+            background: u.active ? "rgba(46,125,50,.08)" : "transparent",
+            marginBottom: 6,
+          },
+        },
+        react.createElement("div", { style: { flex: 1, minWidth: 0 } },
+          react.createElement("div", {
+            style: { fontWeight: u.active ? 600 : 400, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" },
+          }, u.handle + (u.active ? "（使用中）" : "")),
+          react.createElement("div", { style: { fontSize: 12, color: "#666", marginTop: 2 } },
+            u.quota === null ? "额度未知（令牌可能已失效）"
+              : `剩余 ${u.quota}% · 更新于 ${new Date(u.at).toLocaleString("zh-CN", { hour12: false })}`)),
+        react.createElement("span", {
+          style: {
+            fontSize: 13, fontWeight: 600, color: pctColor(u.quota),
+            border: `1px solid ${pctColor(u.quota)}`, borderRadius: 999, padding: "1px 8px",
+          },
+        }, u.quota === null ? "—" : u.quota + "%"),
+        !u.active && !u.unnamed && react.createElement("button", {
+          onClick: () => act("/freepi-lan/users/switch", { handle: u.handle }, "已切换，横幅几秒内换用该账号"),
+          disabled: busy,
+          style: { border: "1px solid #2e7d32", background: "#2e7d32", color: "#fff", borderRadius: 6, padding: "3px 10px", cursor: busy ? "default" : "pointer" },
+        }, "切换"),
+        react.createElement("button", {
+          onClick: () => act("/freepi-lan/users/remove", { handle: u.handle }, "已删除"),
+          disabled: busy,
+          style: { border: "1px solid #c62828", background: "transparent", color: "#c62828", borderRadius: 6, padding: "3px 8px", cursor: busy ? "default" : "pointer" },
+        }, "删除")))
+
+      return react.createElement("div", { style: { maxWidth: 560 } },
+        react.createElement("div", {
+          style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 12, flexWrap: "wrap" },
+        },
+        react.createElement("div", null,
+          react.createElement("div", { style: { fontSize: 15, fontWeight: 600 } }, "FreePi 多用户"),
+          react.createElement("div", { style: { fontSize: 12, color: "#666", marginTop: 4 } },
+            "多个账号轮换用额度：切换即用该账号；额度低于阈值时自动切到最高的")),
+        react.createElement("div", { style: { display: "flex", alignItems: "center", gap: 6 } },
+          react.createElement("label", { style: { fontSize: 12, color: "#666" } }, "低额度自动切换阈值 %"),
+          react.createElement("input", {
+            type: "number", min: 0, max: 100,
+            defaultValue: data?.threshold ?? 10,
+            disabled: busy,
+            style: { width: 64, padding: "3px 6px", borderRadius: 6, border: "1px solid var(--dsw-alias-border-tertiary,#e5e8ee)" },
+            onBlur: (e) => {
+              const v = Number(e.target.value)
+              if (Number.isFinite(v) && v >= 0 && v <= 100) act("/freepi-lan/users/threshold", { percent: v }, "阈值已设为 " + Math.round(v) + "%")
+            },
+          }))),
+        err ? react.createElement("div", { style: { fontSize: 12, color: "#b26a00", marginBottom: 8 } }, err) : null,
+        data == null && !err
+          ? react.createElement("div", { style: { fontSize: 13, color: "#666", padding: 16 } }, "读取中…")
+          : rows.length === 0
+            ? react.createElement("div", { style: { fontSize: 13, color: "#666", padding: 16 } },
+                "还没有已保存的账号。点下面「新增用户」并在横幅里登录第一个 FreePi 账号。")
+            : react.createElement("div", null, rows),
+        react.createElement("button", {
+          onClick: () => act("/freepi-lan/users/clear-active", {}, "当前令牌已备份并清空：横幅回到登录页，登录第二个账号即可"),
+          disabled: busy,
+          style: {
+            marginTop: 12, width: "100%",
+            border: "1px solid #b26a00", background: "#b26a00", color: "#fff",
+            borderRadius: 8, padding: "7px 0", cursor: busy ? "default" : "pointer", fontWeight: 600,
+          },
+        }, "＋ 新增用户（清空当前令牌，重新登录）"),
+        react.createElement("button", {
+          onClick: load,
+          disabled: busy,
+          style: {
+            marginTop: 8, width: "100%",
+            border: "1px solid var(--dsw-alias-border-tertiary,#e5e8ee)", background: "transparent",
+            color: "#666", borderRadius: 8, padding: "6px 0", cursor: busy ? "default" : "pointer",
+          },
+        }, "刷新"))
+    }
+
+    module.exports = {
+      name: "dsh-freepi-lan",
+      inject: ["slots"],
+      apply: function (ctx) {
+        try {
+          const react = require("react")
+          ctx.slots.register({
+            name: "settings.section",
+            id: "freepi-lan",
+            order: 60,
+            label: () => "FreePi 多用户",
+            locale: "dsh-freepi-lan",
+          }, () => react.createElement(UsersPanel))
+        } catch (e) { /* 宿主无 slots 就只保留横幅/胶囊功能 */ }
+      },
+    };
     return module.exports;
   }
 });

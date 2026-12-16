@@ -9,6 +9,8 @@ import https from 'node:https'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
+import { USERS_STORE } from './paths.mjs'
+
 // Windows 上 mode 参数被忽略（不是错误），显式传 undefined 更干净
 const FILE_MODE = process.platform === 'win32' ? undefined : { mode: 0o600 }
 
@@ -37,6 +39,7 @@ function remember(installId, token, handle) {
     sessions[installId] = { token, handle: handle ?? prior.handle, at: Date.now() }
     save()
     if (logOn) console.log(new Date().toISOString(), 'session saved', installId.slice(0, 8))
+    reconcilePool(installId, token, handle) // 新账号登录 → 登记进多用户池
   }
   startBeat(installId)
 }
@@ -47,6 +50,204 @@ function forget(installId) {
     save()
     stopBeat(installId)
     if (logOn) console.log(new Date().toISOString(), 'session cleared', installId.slice(0, 8))
+  }
+}
+
+// ── 多用户池（v0.4.0） ──────────────────────────────────────────────────────
+// users.json: { threshold: 10, users: { [handle]: { installId, token, handle, at, quota, quotaAt } } }
+// 活动会话（sessions.json）永远只有一份；用户池攒多个账号，随时切换。
+// 「新增用户」= 备份当前令牌进池 + 清空活动会话（横幅回到登录页）；
+// 「切换」= 把目标用户的令牌写进活动会话（横幅重载后即用其额度）。
+let pool = { threshold: 10, users: {} }
+try {
+  pool = JSON.parse(readFileSync(USERS_STORE, 'utf8'))
+  if (!pool || typeof pool !== 'object' || typeof pool.users !== 'object') pool = { threshold: 10, users: {} }
+} catch { /* 首次运行 */ }
+
+const savePool = () => {
+  try { writeFileSync(USERS_STORE, JSON.stringify(pool, null, 2), FILE_MODE) } catch { /* 只留内存 */ }
+}
+
+/** 上游 /me/stats → 剩余百分比（与 client.js 的 quotaInfo 同口径）。 */
+function fetchQuota(token) {
+  return new Promise((resolve) => {
+    if (!/^https?:$/.test(upstream.protocol) || !token) return resolve(null)
+    const req = https.request({
+      host: upstream.hostname,
+      port: upstream.port || 443,
+      path: '/me/stats',
+      method: 'GET',
+      servername: upstream.hostname,
+      headers: {
+        'x-freepi-client': 'dsh',
+        'x-freepi-client-version': '0.1.0-beta.3',
+        authorization: `Bearer ${token}`,
+      },
+    }, (res) => {
+      const chunks = []
+      res.on('data', (c) => chunks.push(c))
+      res.on('end', () => {
+        let body = null
+        try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { /* 保留 null */ }
+        resolve(quotaPct(body))
+      })
+    })
+    req.on('error', () => resolve(null))
+    req.setTimeout(10000, () => { req.destroy(); resolve(null) })
+    req.end()
+  })
+}
+
+/** /me/stats → { pct, text }；算不出返回 null。 */
+function quotaPct(d) {
+  if (!d || typeof d !== 'object') return null
+  const al = d.allowance_credits
+  const bn = d.bonus_credits || 0
+  const cap = d.cap_usd_today
+  if (typeof al !== 'number' || al <= 0 || typeof cap !== 'number') return null
+  const unit = cap / al
+  const total = (al + bn) * unit
+  if (!(total > 0)) return null
+  const settled = typeof d.spent_usd_today === 'number' ? d.spent_usd_today : 0
+  const life = d.lifetime || {}
+  const lifeTok = (life.prompt_tokens || 0) + (life.completion_tokens || 0)
+  const todayTok = (d.prompt_tokens_today || 0) + (d.completion_tokens_today || 0)
+  const est = lifeTok > 0 && life.spent_usd > 0 && todayTok > 0 ? todayTok * (life.spent_usd / lifeTok) : 0
+  const used = Math.max(settled, est)
+  const left = Math.max(0, total - used)
+  const pct = Math.max(0, Math.min(100, Math.round((left / total) * 100)))
+  return { pct, leftUsd: left, at: Date.now() }
+}
+
+const activeInstallId = () => Object.keys(sessions).find((id) => sessions[id]?.token) || ''
+
+/** 活动会话与池对账：登录得到新令牌时登记进池（按 handle；没 handle 就按令牌找旧条目）。 */
+function reconcilePool(installId, token, handle) {
+  const users = pool.users
+  const h = typeof handle === 'string' && handle ? handle : null
+  if (h) {
+    const prior = users[h]
+    users[h] = {
+      installId, token, handle: h,
+      at: prior?.token === token ? (prior.at || Date.now()) : Date.now(),
+      quota: prior?.token === token ? prior.quota : null,
+      quotaAt: prior?.token === token ? prior.quotaAt : 0,
+    }
+    savePool()
+    return
+  }
+  // 无 handle：同令牌刷新旧条目，否则无法命名，先不动（下次带 handle 的心跳会补上）
+  const hit = Object.values(users).find((u) => u.token === token)
+  if (hit) { hit.at = Date.now(); savePool() }
+}
+
+/** 备份活动会话进池（不清空），供「新增用户」前的留存。 */
+function backupActive() {
+  const id = activeInstallId()
+  const s = sessions[id]
+  if (!s?.token) return null
+  if (s.handle && pool.users[s.handle]?.token === s.token) return s.handle // 已在池里
+  const key = s.handle || `user-${id.slice(0, 8)}`
+  pool.users[key] = {
+    installId: id, token: s.token, handle: s.handle || key, at: s.at || Date.now(),
+    quota: null, quotaAt: 0,
+  }
+  savePool()
+  return key
+}
+
+/** 清空活动会话：横幅回到「需要登录」，令牌已备份在池里，随时切回。 */
+function clearActive() {
+  const id = activeInstallId()
+  if (!id) return { ok: false, error: 'not-signed-in' }
+  backupActive()
+  delete sessions[id]
+  save()
+  stopBeat(id)
+  if (logOn) console.log(new Date().toISOString(), 'active session cleared (add-user flow)')
+  return { ok: true }
+}
+
+/** 切换活动用户：令牌写进活动会话，横幅重载后即用其额度。 */
+function switchUser(handle) {
+  const u = pool.users[handle]
+  if (!u?.token) return { ok: false, error: 'unknown-user' }
+  const id = activeInstallId() || u.installId
+  sessions[id] = { token: u.token, handle: u.handle, at: u.at || Date.now() }
+  save()
+  startBeat(id)
+  if (logOn) console.log(new Date().toISOString(), 'switched to user', String(handle).slice(0, 12))
+  return { ok: true, active: handle }
+}
+
+function removeUser(handle) {
+  if (!pool.users[handle]) return { ok: false, error: 'unknown-user' }
+  delete pool.users[handle]
+  savePool()
+  if (activeInstallId() && sessions[activeInstallId()].handle === handle) clearActive()
+  if (logOn) console.log(new Date().toISOString(), 'user removed', String(handle).slice(0, 12))
+  return { ok: true }
+}
+
+/** 列表：带上缓存的额度（60 秒内算过的直接用，过期就现算）。 */
+async function listUsers() {
+  const now = Date.now()
+  const out = []
+  await Promise.all(Object.entries(pool.users).map(async ([handle, u]) => {
+    if (!u?.token) return
+    if (!u.quota || now - (u.quotaAt || 0) > 60000) {
+      const q = await fetchQuota(u.token)
+      if (q) { u.quota = q; u.quotaAt = now; savePool() }
+    }
+    const active = sessions[activeInstallId()]?.handle === handle
+    out.push({
+      handle,
+      at: u.at,
+      quota: u.quota ? u.quota.pct : null,
+      active,
+    })
+  }))
+  // 活动会话还没登记进池（旧版保存的会话没有 handle）：作为一行显示，
+  // 「新增用户」时 backupActive 会按 install_id 给它命名入池。
+  const actId = activeInstallId()
+  const act = sessions[actId]
+  if (act?.token && !pool.users[act.handle || ''] && !out.some((u) => u.active)) {
+    const q = await fetchQuota(act.token)
+    out.unshift({
+      handle: act.handle || `会话 ${String(actId).slice(0, 8)}`,
+      at: act.at || 0,
+      quota: q ? q.pct : null,
+      active: true,
+      unnamed: true,
+    })
+  }
+  out.sort((a, b) => (b.active ? 1 : 0) - (a.active ? 1 : 0) || String(b.at).localeCompare(String(a.at)))
+  return { threshold: pool.threshold ?? 10, active: act?.handle ?? null, users: out }
+}
+
+/** 低额度自动切换（v0.4.0）：活动用户额度低于阈值时切到额度最高的其他用户。 */
+async function autoSwitchOnce() {
+  const id = activeInstallId()
+  const s = sessions[id]
+  if (!s?.token) return
+  const q = await fetchQuota(s.token)
+  if (!q) return
+  const cur = pool.users[s.handle]
+  if (cur) { cur.quota = q; cur.quotaAt = Date.now(); savePool() }
+  const threshold = Number(pool.threshold ?? 10)
+  if (q.pct >= threshold) return
+  let best = null
+  for (const u of Object.values(pool.users)) {
+    if (!u?.token || u.handle === s.handle) continue
+    if (!u.quota || Date.now() - (u.quotaAt || 0) > 120000) {
+      const qu = await fetchQuota(u.token)
+      if (qu) { u.quota = qu; u.quotaAt = Date.now() }
+    }
+    if (!best || (u.quota?.pct ?? -1) > (best.quota?.pct ?? -1)) best = u
+  }
+  if (best && (best.quota?.pct ?? 0) > q.pct) {
+    if (logOn) console.log(new Date().toISOString(), `auto-switch: ${String(s.handle ?? '?').slice(0, 12)} ${q.pct}% < threshold ${threshold}% → ${String(best.handle).slice(0, 12)} ${best.quota?.pct}%`)
+    switchUser(best.handle)
   }
 }
 
@@ -220,6 +421,50 @@ const server = http.createServer(async (req, res) => {
     res.end(badgeJs)
     return
   }
+
+  // 多用户管理端点（v0.4.0）：配置页经插件 host 半身的同源路由 loopback 过来。
+  if (url.pathname === '/__fp-users') {
+    const readBodyJson = () => new Promise((resolve) => {
+      const chunks = []
+      req.on('data', (c) => chunks.push(c))
+      req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}) } catch { resolve({}) } })
+      req.on('error', () => resolve({}))
+    })
+    const send = (status, body) => {
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+      res.end(JSON.stringify(body))
+    }
+    if (req.method === 'GET') {
+      listUsers().then((d) => send(200, d)).catch(() => send(502, { error: 'internal' }))
+      return
+    }
+    const body = await readBodyJson()
+    if (req.method === 'POST' && url.pathname === '/__fp-users/switch') {
+      send(200, switchUser(String(body.handle ?? '')))
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/__fp-users/clear-active') {
+      send(200, clearActive())
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/__fp-users/remove') {
+      send(200, removeUser(String(body.handle ?? '')))
+      return
+    }
+    if (req.method === 'POST' && url.pathname === '/__fp-users/threshold') {
+      const pct = Number(body.percent)
+      if (Number.isFinite(pct) && pct >= 0 && pct <= 100) {
+        pool.threshold = Math.round(pct)
+        savePool()
+        send(200, { ok: true, threshold: pool.threshold })
+      } else {
+        send(400, { ok: false, error: 'percent must be 0-100' })
+      }
+      return
+    }
+    send(404, { error: 'not found' })
+    return
+  }
   if (logOn) console.log(new Date().toISOString(), req.method, req.url, req.headers.host || '')
   const started = Date.now()
 
@@ -378,4 +623,8 @@ server.listen(PORT, HOST, () => {
   for (const [installId, session] of Object.entries(sessions)) {
     if (session?.token) startBeat(installId)
   }
+  // 多用户低额度自动切换（v0.4.0）：每 60 秒核一次活动用户额度，
+  // 低于阈值就切到池里额度最高的账号。令牌一直烧着的话不用人盯着。
+  const autoSwitch = setInterval(() => { autoSwitchOnce().catch(() => {}) }, 60000)
+  autoSwitch.unref?.()
 })
