@@ -1,5 +1,15 @@
 ---
 
+## 0.4.17 — 2026-12-17
+
+### 修复 · Fixed
+
+**宿主「已安装插件」页里 dsh-freepi-lan 名字下没有简介，别的插件都有。** 宿主插件管理页不读 package.json 的 description，而是直接读插件导出的 locale JSON 里的 `meta.title` / `meta.description`（不激活插件即可读取）。补 `locale/en.json` 与 `locale/zh.json`（title: FreePi LAN / FreePi 局域网），package.json 加 `"./locale/*.json"` 导出与 files 条目，对齐 dsh-handoff-session 的写法。
+
+"The host's installed-plugins page showed no description under dsh-freepi-lan while other plugins had one. The host plugin manager reads meta.title / meta.description from the plugin's exported locale JSON, not package.json description. Added locale/en.json and locale/zh.json (title: FreePi LAN / FreePi LAN-zh) plus the "./locale/*.json" export and files entry in package.json, matching dsh-handoff-session.
+
+---
+
 ## 0.4.16 — 2026-12-17
 
 ### 修复 · Fixed
