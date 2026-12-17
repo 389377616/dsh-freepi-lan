@@ -1,5 +1,15 @@
 ---
 
+## 0.4.18 — 2026-12-17
+
+### 修复 · Fixed
+
+**安装器防自引用符号链接（手机 ELOOP 死锁的预防）。** `linkOrCopy()` 在插件目录（HERE）与 node_modules 连接路径（LINK）重合、或 LINK 落在 HERE 之内时，`symlinkSync` 会造出指向自身的链接——引擎 `realpath` 解析时 ELOOP 死循环、致命退出。2026-12-17 手机实测：卸载旧版后 proot 里留下自引用链接，引擎 exit 1 且安全模式也封终端。`linkOrCopy()` 现在先做路径重合检查，重合即拒绝安装。
+
+"Installer now refuses a self-referential symlink. linkOrCopy() checks that the plugin directory and the node_modules link path do not coincide (or that the link lives inside the plugin directory) before creating the link; a coincidence would produce a link pointing at itself, which makes the engine's realpath ELOOP-loop to a fatal exit (observed on Android/proot 2026-12-17). Refuses installation when the paths coincide.
+
+---
+
 ## 0.4.17 — 2026-12-17
 
 ### 修复 · Fixed

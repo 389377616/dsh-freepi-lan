@@ -9,7 +9,7 @@
 // 在 Windows / macOS / Linux / Android(proot) 上行为一致：
 // 不调用 bash、不依赖 chmod、不依赖符号链接权限。
 import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, copyFileSync, cpSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 
 import { HERE, IS_WIN, PLATFORM, describeEnv, dshHome, isWritable, toLinkSpec } from './paths.mjs'
 
@@ -75,6 +75,16 @@ function envReport() {
 function linkOrCopy() {
   mkdirSync(MODULES, { recursive: true })
   try { rmSync(LINK, { recursive: true, force: true }) } catch { /* 不存在 */ }
+
+  // v0.4.18：防自引用。插件目录（HERE）与 node_modules 连接（LINK）重合、
+  // 或 LINK 落在 HERE 之内时，symlinkSync 会造出指向自身的链接——引擎
+  // realpath 解析时 ELOOP 死循环、致命退出（2026-12-17 手机实测）。
+  const hereAbs = resolve(HERE)
+  const linkAbs = resolve(LINK)
+  if (hereAbs === linkAbs || linkAbs.startsWith(hereAbs + sep)) {
+    bad(`插件目录与 node_modules 连接路径重合（${linkAbs}），拒绝创建自引用链接`)
+    return false
+  }
 
   // 已存在且是目录 → 直接在原位更新（junction / 复制形态都一样）
   // 符号链接优先；Windows 上普通用户没有权限，退到 junction；再不行复制。
