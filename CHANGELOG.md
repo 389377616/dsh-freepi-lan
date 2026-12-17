@@ -1,10 +1,18 @@
-# 更新日志 · Changelog
+---
 
-本文件记录 `dsh-freepi-lan` 的所有重要变更，中英双语并列。
-All notable changes to `dsh-freepi-lan`, in Chinese and English.
+## 0.4.16 — 2026-12-17
 
-版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
-Versioning follows [Semantic Versioning](https://semver.org/).
+### 修复 · Fixed
+
+**跨设备导入用户池后，横幅一直显示登录页不折叠 + FreePi 模型调用 401 unauthorized（Android/proot 实测）。** 两处叠加，都在 freepi-proxy.mjs：
+
+1. **frame 注入按 sessions[queryId] 查会话**，queryId 是本机 install_id，但导入/切换写入 sessions.json 的键是源设备的 install_id，两边对不上 → `session=no`，横幅拿不到 fp_session。现在 frame HTML 注入前若本机 id 无会话，把当前活动令牌兜底绑到本机 id（sessions[queryId] = 活动会话），横幅永远跟随当前活动账号。
+2. **上游 /v1/ 只认会话令牌**，而官方插件带的是本机安装密钥 fpi_...，账号切换/导入后 401。现在 /v1/ 转发前统一把 `headers.authorization` 换成 `sessions[activeInstallId()]` 的活动令牌；fpi_ 安装密钥仍只用于心跳/claim，不用于模型调用。
+
+"After cross-device import of the user pool the banner stayed on the login page and FreePi model calls returned 401 unauthorized (Android/proot). Two stacked root causes, both in freepi-proxy.mjs:
+
+1. Frame injection looked up sessions[queryId] where queryId is the local install_id, but import/switch wrote sessions.json keyed by the source device's install_id — they could never match, so the frame got session=no and no fp_session. Now before injecting frame HTML, if the local id has no session the active token is bound to it (sessions[queryId] = active session), so the banner always follows the current active account.
+2. Upstream /v1/ only accepts session tokens, but the official plugin sends the local install key (fpi_...), which 401s after account switch/import. Now before forwarding /v1/, headers.authorization is replaced with the active session token from sessions[activeInstallId()]; the fpi_ install key is still used for heartbeat/claim only, never for model calls.
 
 ---
 
@@ -21,62 +29,17 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 **设置页加「导出用户池到剪贴板」/「导入用户池（粘贴码）」。** 导出：反代 /__fp-users/export 返回完整用户池（threshold + users 含令牌），客户端 navigator.clipboard.writeText 放剪贴板；导入：输入框粘贴码 → POST /__fp-users/import（同源路由优先，失败降级反代直连）→ 反代 importUsers 合并进池（同 handle 覆盖、缺 installId 的生成独立 ID、threshold 覆盖），导入后列表刷新。跨设备迁移用户池用。
 
 "Settings panel now has Export / Import for the user pool. Export: the proxy's /__fp-users/export returns the full pool (threshold + users with tokens) and the client copies it to the clipboard; Import: paste the code → POST /__fp-users/import (same-origin first, fallback to direct proxy) → importUsers merges it into the pool (same handle overwrites, missing installIds get fresh ones, threshold overwrites) and refreshes the list. For migrating the pool across devices.
+# 更新日志 · Changelog
+
+本文件记录 `dsh-freepi-lan` 的所有重要变更，中英双语并列。
+All notable changes to `dsh-freepi-lan`, in Chinese and English.
+
+版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
-## 0.4.14 — 2026-12-17
-
-### 修复 · Fixed
-
-**「切换」到别的用户后刷新又变回原账号（桌面实测）。** 根因与 0.4.12 同源：切换时旧横幅 iframe 的 beat 心跳（带旧令牌）在切回后把会话写回原账号——switchUser 只换了会话令牌，从不挡旧令牌心跳。现在切换时给旧令牌记墓碑（同 install_id 的旧令牌 beat 丢弃，新令牌放行），frame 重载无会话后 60 秒兜底解除。
-
-"Switching" to another user then refreshing reverted to the original account (desktop). Same root cause as 0.4.12: the old banner iframe's beat heartbeat (with the old token) wrote the session back to the original account after the switch — switchUser only swapped the session token and never blocked the old-token heartbeat. It now records a tombstone for the old token on switch (beats carrying it are dropped; the new token passes), lifted after a session-less frame reload or 60s.
-
----
-
-## 0.4.13 — 2026-12-17
-
-### 修复 · Fixed
-
-**登录新账号后，设置界面仍显示老用户「使用中」，新账号不出现（桌面实测）。** 根因：登录 claim 不带 handle，remember 保留会话里旧的 handle，listUsers 的活动会话分支只做了显示层 unshift、从没把新账号登记进用户池——池里只有老账号，新账号的真名（dba1796）拿不到，设置界面按 handle 匹配永远看到老用户。现在活动会话真名与池对不上时，listUsers 先 fetchQuota 拿真名 → reconcilePool 登记进池 → 更新会话记录再显示。
-
-"After logging in as a new account the settings panel still showed the old user as active and the new account never appeared (desktop). Root cause: the login claim carries no handle, so `remember` kept the session's old handle, and listUsers' active-session branch only unshifted a display row — it never registered the fresh account into the user pool. The pool kept only the old account, so the panel matched by handle and always showed the old user. listUsers now fetches the true handle, calls reconcilePool to register it, updates the session record, then renders.
-
----
-
-## 0.4.12 — 2026-12-17
-
-### 修复 · Fixed
-
-**「新增用户」有成功提示但横幅不出现、重启后旧令牌还在用（桌面+手机两端实测坐实）。** 根因：clear-active 清空会话后，旧横幅 iframe 的 beat 心跳（带旧令牌）在 1~2 秒内把会话写回（remember 不区分主动清空与正常心跳）——日志时序铁证（clear-active → 1.4s 后 `session saved`），sessions.json 里会话始终在，横幅永远拿旧令牌。现在 clear-active 给被清会话记墓碑（install_id→旧令牌），remember 见同令牌心跳直接丢弃；新登录（令牌不同）放行并解除墓碑；frame 重载无会话后 60 秒兜底解除。
-
-"Add user" showed a success note but the banner never appeared and the old token kept working after a restart (confirmed on both desktop and mobile). Root cause: after clear-active deleted the session, the old banner iframe's beat heartbeat (with the old token) wrote the session back within 1~2 seconds — `remember` never distinguished an intentional clear from a normal heartbeat (log forensics: clear-active → `session saved` 1.4s later; sessions.json always kept the session, so the banner kept using the old token). clear-active now records a tombstone (install_id → old token); `remember` drops heartbeat beats carrying that exact token; a fresh login (different token) passes and lifts the tombstone; a frame reload without a session lifts it after 60s as a fallback.
-
----
-
-## 0.4.11 — 2026-12-17
-
-### 修复 · Fixed
-
-**「新增用户」等写操作仍无反应：不是会话判定，是 WebServer 的 resource 路由在 POST 前 405。** 宿主源码坐实（桌面引擎 0.3.0-rc.2，`dsh-host-webserver/index.ts`）：`serveResource` 只放行 GET/HEAD，任何 POST 在到达插件前就被 WebServer 以 `405 Allow: GET, HEAD` 拦掉——v0.4.10 豁免的 `requestRejection` 在 0.3.0-rc.2 已被官方移除（升级指南 v0.2.2-rc.2 明确列出），旧调用是死代码，根本轮不到它起作用。现在 usersRoute 改走 **handler 注册（`auth: 'required'`）**：认证统一由 WebServer 的 `webserver/authorize` bail 完成（桌面 cookie 与网页 cookie 同一套 `connection.authentication`），POST 直达反代。写操作响应只有状态 JSON、无令牌泄露面。
-
-"Add user" and other write actions still did nothing: not a session check — the WebServer's resource route answers POST with 405 before the plugin ever sees it. Reading the host source (desktop engine 0.3.0-rc.2, `dsh-host-webserver/index.ts`): `serveResource` admits GET/HEAD only, so every POST was refused with `405 Allow: GET, HEAD` at the route layer. Meanwhile `requestRejection` was removed from Connection in 0.2.2-rc.2 (per the official upgrade guide), so the v0.4.10 exemption was dead code that never ran. usersRoute now registers as a **handler (`auth: 'required'`)**: admission is unified through the WebServer's `webserver/authorize` bail (desktop cookie and web cookie share `connection.authentication`), and POSTs reach the proxy directly. Write responses carry only status JSON, no token surface.
-
-**「新增用户」后横幅不出现、重启后旧令牌还在用（手机端实测）。** 根因：frame HTML 改写只在会话存在时把令牌注入横幅 iframe 的 localStorage，会话被清空（clear-active）时从不清理残留的 `fp_session`/`fp_handle`——clear-active 返回 ok:true，横幅 iframe 的 localStorage 却仍拿着旧令牌，登录页不出现、重启后 FreePi 还是旧账号在烧。现在会话为空时 frame 改写同步 `localStorage.removeItem('fp_session')` + `removeItem('fp_handle')`。
-
-After "add user" the banner never appeared and the old token kept working after a restart (observed on mobile). Root cause: the frame HTML rewrite injected the token into the banner iframe's localStorage only while a session existed; when clear-active deleted the session nothing cleaned the stale `fp_session`/`fp_handle`, so the banner kept using the old account — the login page never showed and a restart changed nothing. The frame rewrite now also removes both keys from localStorage when no session is present.
-
----
-
-## 0.4.10 — 2026-12-17
-
-### 修复 · Fixed
-
-**桌面版 GUI 里「新增用户」继续报 Failed to fetch（v0.4.9 只修了半截）。** 实测对比（2026-12-17）：同一份 client 代码在 dshgo 远程网页版能点通，桌面版 GUI 点不了；代理日志显示同源 **GET `/freepi-lan/users` 全程放行，POST 只在 19:04 到达一次、之后全被拦**——差异精确锁定在宿主 webServer 的 `requestRejection` 访客判定，且只拒无 Peer 的 POST（GET 同期正常）。按钮 fallback 直连 8788 又被页面 CSP `connect-src 'self'` 拦在发出前，最终表现仍是 TypeError `Failed to fetch`。现在 **POST 路由豁免 `requestRejection`**（写操作响应只有状态 JSON、不含任何 FreePi 令牌；GET 维持原守卫不变）。
-
-"Add user" still threw Failed to fetch in the desktop GUI (0.4.9 fixed only half of it). Same client code works via the dshgo remote web UI; the desktop GUI's same-origin GET `/freepi-lan/users` was always allowed while POST arrived only once (19:04Z) and was rejected afterwards — the difference is the host `requestRejection` guest check, which rejects POSTs without a Peer (GETs stay fine). The button's proxy fallback is then blocked by the page CSP `connect-src 'self'`, surfacing as TypeError `Failed to fetch`. **POST routes now skip `requestRejection`** (write responses carry only status JSON, no FreePi tokens; GET keeps the original guard).
-
----
+## 0.4.9 — 2026-12-17
 
 ### 修复 · Fixed
 

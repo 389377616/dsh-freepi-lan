@@ -637,6 +637,14 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/dsh/frame') delete headers['accept-encoding'] // 要改写 HTML，必须明文
   if (body) headers['content-length'] = String(body.length)
 
+  // v0.4.16：/v1/ 调用上游只认会话令牌。客户端（官方插件）带的 Authorization 是
+  // 本机安装密钥 fpi_...，账号切换/跨设备导入后上游会 401 unauthorized。
+  // 这里统一换成当前活动账号的令牌，fpi_ 安装密钥只用于心跳/claim，不用于模型调用。
+  if (url.pathname.startsWith('/v1/')) {
+    const act = sessions[activeInstallId()]
+    if (act?.token) headers.authorization = `Bearer ${act.token}`
+  }
+
   // 上游 502/503（网关抖动）或连接错误：整包重发，透明重试。
   // 只在响应还没开始吐字时重试（未 writeHead），已输出的内容不会被复制。
   const RETRY_MS = Number(process.env.FREEPI_PROXY_RETRY_MS) || 2000
@@ -680,7 +688,19 @@ const server = http.createServer(async (req, res) => {
         }
 
         const isFrameHtml = url.pathname === '/dsh/frame' && String(up.headers['content-type'] || '').includes('text/html')
-        const shared = isFrameHtml ? sessions[queryId] : null
+        // v0.4.16：跨设备导入/切换后，本机 frame 的 install_id（queryId）与 sessions 里
+        // 的活动会话键（源设备 install_id）可能对不上 → session=no、拿不到 fp_session。
+        // 这里把活动令牌兜底绑到本机 id：本机横幅永远跟随当前活动账号。
+        let shared = isFrameHtml ? sessions[queryId] : null
+        if (isFrameHtml && !shared) {
+          const actId = activeInstallId()
+          const act = sessions[actId]
+          if (act?.token && actId !== queryId) {
+            sessions[queryId] = { token: act.token, handle: act.handle, at: act.at }
+            save()
+            shared = sessions[queryId]
+          }
+        }
         if (!isFrameHtml) {
           res.writeHead(upStatus, copy)
           up.pipe(res)
