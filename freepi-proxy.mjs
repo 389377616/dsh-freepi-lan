@@ -35,6 +35,10 @@ try {
 const tombstones = new Map() // install_id -> 被清空的旧令牌
 const TOMBSTONE_MS = 60_000
 
+// v0.4.21：启动自愈抑制窗口。「新增用户」主动清空会话后 65 秒内不自动认领
+// （那是要登录新账号的意图）；窗口外或升级清掉 sessions.json 后正常自愈。
+let adoptSuppressedUntil = 0
+
 const save = () => {
   try { writeFileSync(STORE, JSON.stringify(sessions), FILE_MODE) } catch { /* 只留内存 */ }
 }
@@ -80,6 +84,16 @@ try {
 
 const savePool = () => {
   try { writeFileSync(USERS_STORE, JSON.stringify(pool, null, 2), FILE_MODE) } catch { /* 只留内存 */ }
+}
+
+// v0.4.21：会话为空且池非空时自动认领池里第一个用户（写 sessions.json + 起心跳）。
+// 两个触发点共用：① 启动自愈——升级（pnpm add 整目录替换）清掉 sessions.json 后
+// 登录态自动恢复；② 导入用户池。主动「新增用户」清空后的 65 秒抑制窗口内不触发
+// （那是要登录新账号的意图，用户还没登新号）。
+function autoAdoptIfEmpty() {
+  if (activeInstallId() || !Object.keys(pool.users).length) return null
+  if (Date.now() < adoptSuppressedUntil) return null
+  return switchUser(Object.keys(pool.users)[0])
 }
 
 /** 上游 /me/stats → 剩余百分比（与 client.js 的 quotaInfo 同口径）。 */
@@ -178,6 +192,7 @@ function clearActive() {
   const oldToken = sessions[id]?.token
   delete sessions[id]
   save()
+  adoptSuppressedUntil = Date.now() + 65_000 // v0.4.21：抑制窗口内不自动认领
   stopBeat(id)
   if (oldToken) tombstones.set(id, oldToken) // v0.4.12：墓碑期内旧令牌心跳丢弃
   if (logOn) console.log(new Date().toISOString(), 'active session cleared (add-user flow)', id.slice(0, 8))
@@ -234,13 +249,10 @@ function importUsers(code) {
   }
   if (Number.isFinite(data.threshold)) pool.threshold = Math.max(0, Math.min(100, Math.round(Number(data.threshold))))
   savePool()
-  // v0.4.20：导入后自动认领第一个用户——新设备导入即登录（自动生成 sessions.json），
-  // 不用再手点「切换」。仅当本机没有活动会话时认领（已有会话的原设备导入不打断当前账号）。
-  let autoAdopted = null
-  if (!activeInstallId() && Object.keys(pool.users).length) {
-    autoAdopted = switchUser(Object.keys(pool.users)[0])
-    if (logOn) console.log(new Date().toISOString(), 'import auto-adopted first user:', String(autoAdopted?.active ?? '?').slice(0, 12))
-  }
+  // v0.4.20/0.4.21：导入后自动认领第一个用户（新设备导入即登录，自动生成
+  // sessions.json）；已有会话的原设备导入不打断当前账号。与启动自愈共用
+  // autoAdoptIfEmpty()，主动清空后的抑制窗口同样生效。
+  const autoAdopted = autoAdoptIfEmpty()
   if (logOn) console.log(new Date().toISOString(), 'imported', count, 'users')
   return { ok: true, count, handles: Object.keys(pool.users), autoAdopted: autoAdopted?.active ?? null }
 }
@@ -786,6 +798,11 @@ server.on('error', (error) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`freepi-proxy: http://${HOST}:${PORT} -> ${UPSTREAM}`)
+  // v0.4.21：启动自愈——升级（pnpm add 整目录替换）清掉 sessions.json 后，
+  // 会话存储为空且池非空时自动认领第一个用户，登录态当场恢复。放在 listen
+  // 回调里：此刻模块级 const（beats 等）已全部初始化，startBeat 不会踩 TDZ。
+  const healed = autoAdoptIfEmpty()
+  if (healed?.ok && logOn) console.log(new Date().toISOString(), 'session store empty — auto-adopted', String(healed.active).slice(0, 12))
   // 上次运行留下的会话：启动即恢复影子心跳，原生端不用等网页端再打开一次。
   for (const [installId, session] of Object.entries(sessions)) {
     if (session?.token) startBeat(installId)

@@ -1,5 +1,15 @@
 ---
 
+## 0.4.21 — 2026-12-18
+
+### 增强 · Enhanced
+
+**启动自愈：升级清掉 sessions.json 后自动恢复登录态。** 实测（2026-12-18）`dsh plugin add` 覆盖升级会整目录替换插件目录，登录态 sessions.json 被清掉（用户池 users.json 因文件占用侥幸存活，不可依赖）。现在反代每次启动检查会话存储：为空且用户池非空时自动认领池里第一个用户（写 sessions.json + 起心跳），横幅立即恢复折叠。与导入自动认领共用 `autoAdoptIfEmpty()`；「新增用户」主动清空后的 65 秒抑制窗口内不触发（那是登录新账号的意图），窗口外正常自愈。
+
+"Startup self-heal for a wiped session store. A dsh plugin add upgrade replaces the whole plugin directory and wipes sessions.json (the user pool only survives by file-occupation luck). The proxy now checks the session store on every start: empty pool non-empty → auto-adopts the first pooled user (writes sessions.json + starts the beat), restoring the collapsed banner at once. Shares autoAdoptIfEmpty() with import auto-adopt; a 65s suppression window after an explicit clear (add-user flow) prevents adopting while the user intends to sign in to a new account.
+
+---
+
 ## 0.4.20 — 2026-12-18
 
 ### 增强 · Enhanced
