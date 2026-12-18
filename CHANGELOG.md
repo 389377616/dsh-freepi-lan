@@ -1,5 +1,15 @@
 ---
 
+## 0.4.19 — 2026-12-18
+
+### 修复 · Fixed
+
+**设置页阈值保存后重开显示旧值。** 阈值输入框用 `defaultValue`（非受控）——保存成功后 `act()` 里的 `load()` 虽然刷新了 `data`，但已挂载的输入框不会重新取值，重开面板时组件未真正重挂载就拿到旧 state。修复：给输入框加 `key="threshold-" + data.threshold`，值变化即强制重挂载重新取值。
+
+"The settings-page threshold input kept showing the stale value after saving. It used defaultValue (uncontrolled): after act()'s load() refreshed data, the mounted input never re-read it, so reopening showed the old state. Fix: key the input on the threshold value so it remounts and re-reads when it changes.
+
+---
+
 ## 0.4.18 — 2026-12-17
 
 ### 修复 · Fixed

@@ -392,6 +392,9 @@ window.__ModuleLoader__.load({
           react.createElement("input", {
             type: "number", min: 0, max: 100,
             defaultValue: data?.threshold ?? 10,
+            // v0.4.19：保存后 data.threshold 变了，靠 key 强制重挂载输入框，
+            // 否则 defaultValue（非受控）不会重新取值——表现为「设了 5、重开还是 10」。
+            key: "threshold-" + (data?.threshold ?? 10),
             disabled: busy,
             style: { width: 64, padding: "3px 6px", borderRadius: 6, border: "1px solid var(--dsw-alias-border-tertiary,#e5e8ee)" },
             onBlur: (e) => {
