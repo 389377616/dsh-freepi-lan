@@ -117,8 +117,13 @@ window.__ModuleLoader__.load({
     let quotaTimer = 0
 
     function ensurePill(row, modelSelectRoot) {
-      let p = pills.get(modelSelectRoot)
+      let p = pills.get(row)
       if (!p || !p.isConnected) {
+        // v0.4.22：按行去重——同一行已有一枚胶囊（哪怕是另一个模块实例或
+        // 另一个选择器根创建的）就复用，不新建。修复「对话框上额度胶囊出现两枚」：
+        // 升级/重启后模块可能双实例化，或一行里匹配到两个选择器根。
+        const existing = row.querySelector("#" + PILL_ID)
+        if (existing) { pills.set(row, existing); return existing }
         p = document.createElement("span")
         p.id = PILL_ID
         p.style.cssText =
@@ -130,7 +135,7 @@ window.__ModuleLoader__.load({
         // ModelSelect 之前 —— 胶囊位于整个模型选择器的左边（与 dsh-model
         // 的提示同处一行）。插进 ModelSelect 自身容器会跑到按钮上边。
         row.insertBefore(p, modelSelectRoot)
-        pills.set(modelSelectRoot, p)
+        pills.set(row, p)
       }
       return p
     }
@@ -175,13 +180,13 @@ window.__ModuleLoader__.load({
           if (isFreepiSelection(provider, model)) {
             ensurePill(row, modelSelectRoot)
           } else {
-            const p = pills.get(modelSelectRoot)
-            if (p) { p.remove(); pills.delete(modelSelectRoot) }
+            const p = pills.get(row)
+            if (p) { p.remove(); pills.delete(row) }
           }
         }
         // 卡片被卸载的 root：清掉残留
-        for (const [root, p] of pills) {
-          if (!root.isConnected) { p.remove(); pills.delete(root) }
+        for (const [r, p] of pills) {
+          if (!r.isConnected) { p.remove(); pills.delete(r) }
         }
         if (pills.size && !quotaTimer) {
           void refreshQuota()

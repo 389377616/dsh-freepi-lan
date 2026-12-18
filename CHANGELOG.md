@@ -1,5 +1,15 @@
 ---
 
+## 0.4.22 — 2026-12-18
+
+### 修复 · Fixed
+
+**模型选择器旁的额度胶囊在同一行出现两枚。** `ensurePill()` 按「选择器根容器」去重，但一行里可能匹配到两个选择器根、或升级重启后模块双实例化（各自注入一枚同 id 胶囊）。现在按「行」去重：`ensurePill()` 先查行内是否已有 `#fp-lan-quota-pill`，有就复用，没有才新建；移除分支与卸载清理同步改为按行。
+
+"Two quota pills could appear on one composer row: ensurePill() deduped per model-selector root, but a row can match two roots, or the module can double-instantiate after upgrades/restarts (each injecting its own same-id pill). Now deduped per row: ensurePill() reuses an existing #fp-lan-quota-pill in the row if present, creating one only when absent; removal and unmount cleanup follow the row key.
+
+---
+
 ## 0.4.21 — 2026-12-18
 
 ### 增强 · Enhanced
