@@ -234,8 +234,15 @@ function importUsers(code) {
   }
   if (Number.isFinite(data.threshold)) pool.threshold = Math.max(0, Math.min(100, Math.round(Number(data.threshold))))
   savePool()
+  // v0.4.20：导入后自动认领第一个用户——新设备导入即登录（自动生成 sessions.json），
+  // 不用再手点「切换」。仅当本机没有活动会话时认领（已有会话的原设备导入不打断当前账号）。
+  let autoAdopted = null
+  if (!activeInstallId() && Object.keys(pool.users).length) {
+    autoAdopted = switchUser(Object.keys(pool.users)[0])
+    if (logOn) console.log(new Date().toISOString(), 'import auto-adopted first user:', String(autoAdopted?.active ?? '?').slice(0, 12))
+  }
   if (logOn) console.log(new Date().toISOString(), 'imported', count, 'users')
-  return { ok: true, count, handles: Object.keys(pool.users) }
+  return { ok: true, count, handles: Object.keys(pool.users), autoAdopted: autoAdopted?.active ?? null }
 }
 
 /** 列表：带上缓存的额度（60 秒内算过的直接用，过期就现算）。 */

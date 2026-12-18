@@ -1,5 +1,15 @@
 ---
 
+## 0.4.20 — 2026-12-18
+
+### 增强 · Enhanced
+
+**导入用户池后自动认领第一个用户（新设备导入即登录）。** 之前 `importUsers()` 只写用户池（users.json），不写活动会话（sessions.json）——新设备上导入后横幅仍是登录页形态，必须手动点一次「切换」才认登录态。现在导入完成后，若本机没有活动会话，自动 `switchUser()` 认领池中第一个用户，sessions.json 当场生成，横幅立即折叠；已有会话的原设备导入不打断当前账号。导入响应新增 `autoAdopted` 字段告知客户端认领了谁。
+
+"Importing the user pool now auto-adopts the first user. Previously importUsers() only wrote the user pool (users.json), not the active session (sessions.json) — on a fresh device the banner stayed in login-page form until the user manually clicked Switch. Now, after import, if there is no active session on this device, it auto-switchUser()s the first pooled user, generating sessions.json immediately so the banner collapses at once; imports on a device that already has a session leave the current account untouched. The import response gains an autoAdopted field.
+
+---
+
 ## 0.4.19 — 2026-12-18
 
 ### 修复 · Fixed
