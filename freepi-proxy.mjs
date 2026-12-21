@@ -20,6 +20,10 @@ const HOST = process.env.FREEPI_PROXY_HOST || '0.0.0.0'
 const STORE = process.env.FREEPI_PROXY_STORE || fileURLToPath(new URL('./sessions.json', import.meta.url))
 const upstream = new URL(UPSTREAM)
 const logOn = process.env.FREEPI_PROXY_LOG !== '0'
+// v0.4.23：上游 2026-12 起强制客户端版本 ≥0.6.28（free-pi-cli），官方插件自报
+// 0.1.0-beta.3 会被拒（「your free-pi-cli is below the required minimum」）。
+// 反代是全部请求的必经之路，统一改写版本头；FREEPI_CLIENT_VERSION 可覆盖跟进新版。
+const CLIENT_VERSION = process.env.FREEPI_CLIENT_VERSION || '0.6.28'
 const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors http: https: dsh-app:"
 
 let sessions = {}
@@ -108,7 +112,7 @@ function fetchQuota(token) {
       servername: upstream.hostname,
       headers: {
         'x-freepi-client': 'dsh',
-        'x-freepi-client-version': '0.1.0-beta.3',
+        'x-freepi-client-version': CLIENT_VERSION,
         authorization: `Bearer ${token}`,
       },
     }, (res) => {
@@ -411,7 +415,7 @@ function postFrame(path, installId, token, extra, method = 'POST') {
       ...(transport === https ? { servername: upstream.hostname } : {}),
       headers: {
         'x-freepi-client': 'dsh',
-        'x-freepi-client-version': '0.1.0-beta.3',
+        'x-freepi-client-version': CLIENT_VERSION,
         'x-session-id': pageSessionOf(installId),
         authorization: `Bearer ${token}`,
         ...(data ? { 'content-type': 'application/json', 'content-length': String(data.length) } : {}),
@@ -653,6 +657,8 @@ const server = http.createServer(async (req, res) => {
   const headers = { ...req.headers, host: upstream.host }
   delete headers.connection
   delete headers['content-length']
+  // v0.4.23：统一改写客户端版本头（上游强制 ≥0.6.28，官方插件自报旧版会被拒）。
+  headers['x-freepi-client-version'] = CLIENT_VERSION
   if (url.pathname === '/dsh/frame') delete headers['accept-encoding'] // 要改写 HTML，必须明文
   if (body) headers['content-length'] = String(body.length)
 
