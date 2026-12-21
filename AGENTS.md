@@ -9,8 +9,10 @@
 
 ## 本机安装结构
 
-- 安装副本通过 junction 指向本地工作副本（改工作副本即改安装副本，**刷新页面即生效**，无需同步）
-- 沙箱限制：安装目录写入需提权（approval），工作区可直接写
+- 工作副本：`E:\an\dsh-freepi-lan-main`；桌面安装副本：`D:\DSH-Data\.dsh\profiles\desktop\node_modules\dsh-freepi-lan`
+- 安装副本是**独立的真实目录**（不是 junction，也不是软链；2026-12-21 实测无 LinkType/Target，12 个核心文件与工作副本 SHA256 一致）。改工作副本**不会**同步到安装副本，升级需按流程显式复制代码文件；复制后核对哈希
+- 安装目录另有运行态文件 `sessions.json`、`state.json`、`users.json`，只存在于安装副本，不在工作副本里；覆盖/升级时保留它们
+- 沙箱限制：安装目录写入可能需提权（approval），工作区可直接写
 
 ## 守护进程与反代
 

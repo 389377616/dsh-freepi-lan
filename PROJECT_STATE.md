@@ -1,6 +1,30 @@
 # PROJECT_STATE.md — dsh-freepi-lan 当前状态
 
-## 版本
+## 当前状态（2026-12-21 核对）
+
+> 本节为 2026-12-21 维护核对结论：只读核验 + 文档校准，未改代码、未发新版本、未推送、未重启进程。
+
+- 发布版本：**0.4.24**。GitHub main = `f60cdf61349dd7db02a6198013436b40a3863f39`；tag `dsh-freepi-lan_v0.4.24` 指向同一提交；Release `dsh-freepi-lan_v0.4.24` 为正式发布（非草稿），资产 `dsh-freepi-lan.tgz` 80532 字节
+- 工作副本 `package.json` 版本 0.4.24，`CHANGELOG.md` 顶部为 `0.4.24 — 2026-12-21`（改动清单以 CHANGELOG 为准，此处不复述）
+- 工作副本与桌面安装副本的 12 个核心文件 SHA256 逐一一致：`freepi-proxy.mjs`、`client.js`、`index.js`、`guard.mjs`、`package.json`、`CHANGELOG.md`、`badge.js`、`usage.mjs`、`paths.mjs`、`proc.mjs`、`install.mjs`、`cordis.patch.yml`
+- 客户端版本头：`freepi-proxy.mjs` 同时改写 `x-client-version` 与 `x-freepi-client-version` 为 `CLIENT_VERSION`，默认 `0.6.42`，可用 `FREEPI_CLIENT_VERSION` 覆盖；远端 main 上的 `freepi-proxy.mjs` 同样含这两处改写（即 v0.4.24 双头修复）
+- 上游核验（2026-12-21，经本机代理访问 npm registry）：`free-pi-cli` 的 `dist-tags.latest` = **0.6.42**，共 80 个发布版本；反代默认客户端版本与上游最新一致，暂无抬头压力
+- 本机运行态（实测）：`0.0.0.0:8788` 由 PID 17088 监听；向 `/v1/chat/completions` 发 `model: "particle"` 的 POST 返回 **200**，上游 `model` 为 `deepseek/deepseek-v4.1-flash-1214` 且带正常 assistant 回复；安装目录 `state.json` 随后更新为 `{"model":"particle","at":1797828652334}`（2026-12-21T04:50:52.334Z），即运行中的反代具备新版「转发前写盘」行为
+- 宿主同源只读路由（桌面 GUI `127.0.0.1:4231`）：`/freepi-lan/quota`、`/freepi-lan/models`、`/freepi-lan/state` 不带认证时返回 401，而不存在的路径返回 404——host 半边的路由已注册且受认证保护；未带登录会话，未验证 200 响应体
+- 反代直连 `/__fp-users` 返回 200：`threshold: 5`、`active: "dba1796"`，用户池含 `dba1796`、`389377616` 等条目
+- 桌面日志 `D:\DSH-Data\.dsh\logs\freepi-lan.log` 尾部可见持续的 `users-api GET /__fp-users`、`users-api GET /me/stats`、`users-api POST /v1/chat/completions` 成对入口日志
+- **本轮未复核**：运行进程自身加载的版本（进程命令行不可读，结论由磁盘一致性 + 状态文件更新 + 200 应答推断）；手机端（未连 adb，旧记录见交接文档）；GitHub 之外的其它发布渠道
+
+## 观察中（2026-12-21 起，用户决定先观察不动代码）
+
+- 背景：上游模型回复末尾会附 freepi 官方说明——`api.freepi.ai` 仅供 freepi 自家应用，第三方工具应改用 dashboard API key + `https://inference.freepi.ai/v1` + `deepseek-v4.1-flash`，且「later 将拦截其他工具」。实测该提示是**模型的输出文本**（反代返回的 JSON 里没有 note 字段），不是接口注入；链路本身 200 正常
+- 观察信号（出现任一即触发处置）：① 模型回复末尾反复出现该 note；② 反代调用开始返回 401/403/426；③ `state.json` 停止随调用更新
+- 处置预案（触发后再做）：反代上游从 `api.freepi.ai` 换成 `https://inference.freepi.ai/v1`，认证从会话令牌改为 API key（Bearer），令牌/用户池体系跟着改——属正经改动，需单独验证+确认
+- 现状：一切正常，维持观察
+
+## 版本沿革（历史台账，原文保留；其中「最新发布」等表述只代表当时）
+
+### 版本（截至 2026-12-17，原文）
 
 - GitHub 最新发布：**v0.4.8（操作反馈 + 入口日志，main + tag + Release + 双资产）**；v0.4.4~0.4.7 已含其中
 - GitHub 上更早的 v0.3.10/11/12 均为守护进程与自指链接修复
@@ -41,6 +65,9 @@
   普通 HTTPS 下载，不依赖 git/中继。资产名不带版本号，`latest/download` 自动跟随新 release）
 - guard 的 isRemoteSpec 保护覆盖 https: 规格，市场更新不会被改写打断
 - 本地改动（v0.4.0）已推送 GitHub；安装副本内容一致，市场「更新」可从远端拉取
+- （2026-12-21 核对）安装副本是独立真实目录（无 LinkType / Target），不是 junction；只改工作副本**不会**自动同步到安装副本
+- （2026-12-21 核对）安装目录另有运行态文件 `sessions.json`、`state.json`、`users.json`，仅存在于安装副本，不在工作副本里；同步/升级时不要覆盖或删除它们
+- （2026-12-21 核对）反代是 detached 进程，覆盖文件后旧进程不会自动加载新代码；历史做法是终止监听 8788 的进程，由 guard 约 15 秒内重拉，再发一次带 `model` 的模型调用并观察 `state.json` 是否更新。本轮未重启
 
 ## 待办
 
@@ -61,3 +88,4 @@
 - [x] **推送 v0.4.8**（main + tag v0.4.8 + Release + 双资产，2026-12-17 00:20；
   入口日志实测生效：users-api 行可见）
 - [ ] host 半边改动生效需**引擎重启**（index.js 路径映射）；重启后实测设置页
+  - （2026-12-21 注：v0.4.4 历史遗留条目，保留原状。本轮核对三条同源只读路由已注册并返回 401 需认证、反代日志有正常入口记录；设置页手工点选未复测）
