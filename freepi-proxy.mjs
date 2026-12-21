@@ -23,7 +23,7 @@ const logOn = process.env.FREEPI_PROXY_LOG !== '0'
 // v0.4.23：上游 2026-12 起强制客户端版本 ≥0.6.28（free-pi-cli），官方插件自报
 // 0.1.0-beta.3 会被拒（「your free-pi-cli is below the required minimum」）。
 // 反代是全部请求的必经之路，统一改写版本头；FREEPI_CLIENT_VERSION 可覆盖跟进新版。
-const CLIENT_VERSION = process.env.FREEPI_CLIENT_VERSION || '0.6.28'
+const CLIENT_VERSION = process.env.FREEPI_CLIENT_VERSION || '0.6.42'
 const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors http: https: dsh-app:"
 
 let sessions = {}
@@ -112,6 +112,7 @@ function fetchQuota(token) {
       servername: upstream.hostname,
       headers: {
         'x-freepi-client': 'dsh',
+        'x-client-version': CLIENT_VERSION,
         'x-freepi-client-version': CLIENT_VERSION,
         authorization: `Bearer ${token}`,
       },
@@ -415,6 +416,7 @@ function postFrame(path, installId, token, extra, method = 'POST') {
       ...(transport === https ? { servername: upstream.hostname } : {}),
       headers: {
         'x-freepi-client': 'dsh',
+        'x-client-version': CLIENT_VERSION,
         'x-freepi-client-version': CLIENT_VERSION,
         'x-session-id': pageSessionOf(installId),
         authorization: `Bearer ${token}`,
@@ -658,6 +660,9 @@ const server = http.createServer(async (req, res) => {
   delete headers.connection
   delete headers['content-length']
   // v0.4.23：统一改写客户端版本头（上游强制 ≥0.6.28，官方插件自报旧版会被拒）。
+  // 真实 free-pi-cli 0.6.x 发的是 x-client-version（模型调用），x-freepi-client-version
+  // 是旧链路头——两个都改写，x-session-id 由 CLI 语义上属于会话追踪，反代不伪造。
+  headers['x-client-version'] = CLIENT_VERSION
   headers['x-freepi-client-version'] = CLIENT_VERSION
   if (url.pathname === '/dsh/frame') delete headers['accept-encoding'] // 要改写 HTML，必须明文
   if (body) headers['content-length'] = String(body.length)

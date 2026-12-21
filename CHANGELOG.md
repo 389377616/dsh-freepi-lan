@@ -1,10 +1,20 @@
 ---
 
+## 0.4.24 — 2026-12-21
+
+### 修复 · Fixed
+
+**版本门槛修复实测通过（0.4.23 的补全版）。** 0.4.23 首版只改了 `x-freepi-client-version`，上游仍 426——下载 free-pi-cli 0.6.42 源码坐实：模型调用实际发的是 **`x-client-version`**（另有 `x-session-id`）。0.4.24 两个头都改写，实测模型调用 200、上游正常应答。此条为最终生效版本。
+
+"Complete version-gate fix (supersedes 0.4.23's partial attempt). 0.4.23 only rewrote x-freepi-client-version and upstream still 426'd — downloading free-pi-cli 0.6.42 source showed model calls actually send x-client-version (plus x-session-id). 0.4.24 rewrites both headers; verified live: model call 200, upstream answers normally.
+
+---
+
 ## 0.4.23 — 2026-12-21
 
 ### 修复 · Fixed
 
-**FreePi 上游强制客户端版本 ≥0.6.28，官方插件自报 0.1.0-beta.3 被拒。** 上游开始校验 free-pi-cli 版本，模型调用报「your free-pi-cli is below the required minimum (0.6.28)」。反代是全部请求的必经之路：转发头统一改写 `x-freepi-client-version` 为 0.6.28（fetchQuota、postFrame 心跳/claim 同步改）。`FREEPI_CLIENT_VERSION` 环境变量可覆盖跟进新版。
+**FreePi 上游强制客户端版本 ≥0.6.28，官方插件自报 0.1.0-beta.3 被拒。** 上游开始校验 free-pi-cli 版本，模型调用报「your free-pi-cli is below the required minimum (0.6.28)」。反代是全部请求的必经之路：转发头统一改写 `x-client-version`（真实 free-pi-cli 0.6.x 模型调用实际发的头名；反代下载 0.6.42 源码坐实）与 `x-freepi-client-version`，覆盖模型调用、fetchQuota、postFrame 心跳/claim。`FREEPI_CLIENT_VERSION` 环境变量可覆盖跟进新版。
 
 "FreePi's upstream now enforces a minimum client version (0.6.28) and rejects the official plugin's self-reported 0.1.0-beta.3. The proxy rewrites x-freepi-client-version to 0.6.28 on every upstream-bound request (fetchQuota and postFrame beats/claims included). FREEPI_CLIENT_VERSION env var overrides it to follow newer minimums.
 
