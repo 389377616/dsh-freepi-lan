@@ -1,5 +1,15 @@
 ---
 
+## 0.4.25 — 2026-12-24
+
+### 修复 · Fixed
+
+**主日志无上限增长（实测 18 MB / 29 万行，约 3.5 MB/天）。** `guard.mjs` 的 `append()` 纯追加、没有任何大小检查，反代的 stdout/stderr 也直连同一个文件，于是 `/dsh/frame/beat` 心跳（每 3 秒两次，且被 `users-api` 前缀重复记一行）加上 `/me/stats`、`/__fp-users` 轮询，把日志顶成无限增长。现在：① 每次落盘前 `statSync` 查大小，超过 `FREEPI_LOG_MAX_BYTES`（默认 8 MB）就滚成 `.1`，只保留一份，总量封顶 16 MB；② 滚动后旧 fd 仍指向 `.1` 会继续写大，所以滚完重拉反代让它重开文件（20 秒防抖）；③ 去掉 `users-api` 重复行；④ 心跳与状态轮询默认不记，`FREEPI_PROXY_VERBOSE=1` 可全量恢复。
+
+"Main log grew without bound — 18 MB / 290k lines observed, ~3.5 MB/day. guard.mjs append() had no size check and the proxy's stdout/stderr went straight into the same file, so /dsh/frame/beat heartbeats (twice every 3s, one duplicate via the users-api prefix) plus /me/stats and /__fp-users polling drove it up forever. Now: size is checked before each write and the file rolls to .1 past FREEPI_LOG_MAX_BYTES (default 8 MB, one backup kept, so 16 MB hard cap); the proxy is restarted after a roll (20s debounce) because its O_APPEND fd would otherwise keep growing the renamed file; the duplicate users-api line is gone; heartbeats and status polling are silent unless FREEPI_PROXY_VERBOSE=1.
+
+---
+
 ## 0.4.24 — 2026-12-21
 
 ### 修复 · Fixed

@@ -20,6 +20,10 @@ const HOST = process.env.FREEPI_PROXY_HOST || '0.0.0.0'
 const STORE = process.env.FREEPI_PROXY_STORE || fileURLToPath(new URL('./sessions.json', import.meta.url))
 const upstream = new URL(UPSTREAM)
 const logOn = process.env.FREEPI_PROXY_LOG !== '0'
+// v0.4.25：心跳/状态轮询默认不记（它们每 3~30 秒来一次，曾占主日志四成以上）；
+// FREEPI_PROXY_VERBOSE=1 打开，排查链路问题时再全量记。
+const verboseLog = process.env.FREEPI_PROXY_VERBOSE === '1'
+const QUIET_PATHS = new Set(['/dsh/frame/beat', '/dsh/frame/claim', '/me/stats'])
 // v0.4.23：上游 2026-12 起强制客户端版本 ≥0.6.28（free-pi-cli），官方插件自报
 // 0.1.0-beta.3 会被拒（「your free-pi-cli is below the required minimum」）。
 // 反代是全部请求的必经之路，统一改写版本头；FREEPI_CLIENT_VERSION 可覆盖跟进新版。
@@ -553,7 +557,6 @@ const server = http.createServer(async (req, res) => {
   // 绕过宿主路由注册的时序问题——不返回任何令牌数据，通配 CORS 无泄露风险）。
   // v0.4.8：入口日志——这个分支在主日志行之前提前 return，浏览器发来的
   // 请求在主日志里天然不可见，排查「点了没反应」时必须先照亮这一层。
-  if (logOn) console.log(new Date().toISOString(), 'users-api', req.method, req.url, req.headers.host || '')
   // v0.4.4：路径前缀别名——曾经的 bug 是客户端把宿主同源路由的路径
   // （/freepi-lan/users*）拼到反代地址上发过来，反代不认就转发上游吃了 404，
   // 前端表现为「Failed to fetch」且回落到会话 ID。这里统一归一成 /__fp-users*，
@@ -620,7 +623,9 @@ const server = http.createServer(async (req, res) => {
     send(404, { error: 'not found' })
     return
   }
-  if (logOn) console.log(new Date().toISOString(), req.method, req.url, req.headers.host || '')
+  if (logOn && (verboseLog || !QUIET_PATHS.has(url.pathname))) {
+    console.log(new Date().toISOString(), req.method, req.url, req.headers.host || '')
+  }
   const started = Date.now()
 
   // JIT 心跳：模型调用到达时先现场上报「横幅在线」，再转发上游。

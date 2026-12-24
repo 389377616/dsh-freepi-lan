@@ -13,10 +13,16 @@
 //     一旦观察到就停止一切自愈并安静退出，把控制权还给卸载器（v0.3.9）。
 //
 // 由 index.js 在引擎启动时 detached 拉起；引擎重启不影响本进程继续守着。
+//
+// v0.4.25：日志轮转。此前 append() 纯追加、无任何大小检查，实测每 3 秒两行
+// 心跳（/dsh/frame/beat）把主日志顶到 18 MB / 29 万行，约 3.5 MB/天无限增长。
+// 现在每次落盘前 statSync 查大小，超过 LOG_MAX_BYTES（默认 8 MB）就把现有文件
+// rename 成 .1（保留一份），新写入进空文件。反代子进程持有的是 O_APPEND fd，
+// 轮转后继续往同一个 inode 写，会绕过上限 —— 所以轮转时也要重拉反代。
 import { spawn } from 'node:child_process'
 import {
   closeSync, cpSync, existsSync, lstatSync, openSync, readFileSync,
-  realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync,
+  realpathSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
 
@@ -43,6 +49,22 @@ const TOMBSTONE = join(HERE, '.uninstall-requested')
 // Windows 忽略 mode；其它平台用 0600/0644 收一下权限
 const MODE_FILE = IS_WIN ? undefined : { mode: 0o644 }
 
+// v0.4.25：日志上限（默认 8 MB，FREEPI_LOG_MAX_BYTES=0 关闭轮转）
+const LOG_MAX = Number(process.env.FREEPI_LOG_MAX_BYTES ?? 8 * 1024 * 1024)
+
+function fileSize(path) {
+  try { return statSync(path).size } catch { return 0 }
+}
+
+/** 超过上限就把文件滚成 `.1`（只保留一份），返回是否真的滚了 */
+function rotateIfBig(path) {
+  if (!(LOG_MAX > 0) || fileSize(path) < LOG_MAX) return false
+  const prev = `${path}.1`
+  try { if (existsSync(prev)) unlinkSync(prev) } catch { /* 被占着就下次再说 */ }
+  try { renameSync(path, prev) } catch { return false }
+  return true
+}
+
 function append(path, row) {
   try {
     const fd = openSync(path, 'a')
@@ -50,9 +72,19 @@ function append(path, row) {
   } catch { /* 写不进去就静默，功能照旧 */ }
 }
 
+let rotatingUntil = 0
+
 function log(line) {
   const row = `${new Date().toISOString()} ${line}\n`
+  rotateIfBig(GUARD_LOG)
   append(GUARD_LOG, row)
+  // 主日志同时充当反代子进程的 stdout/stderr（O_APPEND fd）。滚动改名后旧 fd
+  // 仍指向 `.1`，会把它继续写大 —— 所以滚完必须重拉反代，让它重开新文件。
+  if (rotateIfBig(LOG) && Date.now() > rotatingUntil) {
+    rotatingUntil = Date.now() + 20000
+    try { proxyChild?.kill() } catch { /* 已经不在跑了 */ }
+    append(LOG, `${new Date().toISOString()} log rotated (prev -> ${LOG}.1), proxy restarting\n`)
+  }
   append(LOG, row)
 }
 
