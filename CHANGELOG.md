@@ -1,5 +1,15 @@
 ---
 
+## 0.4.26 — 2026-12-26
+
+### 新增 · Added
+
+**模型满载（409 `model_at_capacity`）链式故障转移，busy 不再打断对话。** 2026-12-25 起上游 `particle` 路由频繁满载，单次 409 直接把整轮对话打成「本轮运行失败」。现在反代收到 409 且响应体 `code=model_at_capacity` 时链式转移：① 同模型等 2 秒重发一次（万一刚好挤进去）；② 仍 409 就改用上游响应里 `suggested_model` 建议的模型重发；③ 建议模型也忙就再试最后一轮（共 1+3=4 次尝试）；全部失败才把最后的 busy 错误原样透传。转移是逐跳的——每跳都重新听上游当次的 `suggested_model`（实测链 particle→deepseek-v4.1-flash→glm-5.3-flash）；每跳重发前照例补一拍 JIT 心跳（在线窗口窄）。成功时响应头 `x-freepi-failover: <实际模型>`（仅排障可见）；非满载 409（如 `code=conflict`）与非 JSON 请求不参与转移、行为与 0.4.25 完全一致。开关：`FREEPI_FAILOVER=0` 关闭，`FREEPI_FAILOVER_MAX`（默认 3）、`FREEPI_FAILOVER_MS`（默认沿用 `FREEPI_PROXY_RETRY_MS`，再默认 2000ms）可调。离线集成测试 23 项全过（含 502 重试回归、FAILOVER=0 对照）。
+
+"The proxy now survives upstream model-capacity rejections (HTTP 409, code=model_at_capacity) instead of failing the whole turn. On a capacity 409 it chains: retry once with the same model, then re-issue with the upstream's suggested_model, then one final attempt with the suggested model (1+3=4 attempts); only if all fail does the busy error pass through unchanged. Each hop re-reads the fresh suggested_model (verified chain particle→deepseek-v4.1-flash→glm-5.3-flash) and re-beats the JIT heartbeat before resending. Success adds an x-freepi-failover header naming the model that actually answered; non-capacity 409s and non-JSON requests behave exactly as 0.4.25. Toggles: FREEPI_FAILOVER=0 to disable, FREEPI_FAILOVER_MAX (default 3), FREEPI_FAILOVER_MS (default follows FREEPI_PROXY_RETRY_MS, then 2000ms). Offline integration suite: 23/23 (incl. 502-retry regression and FAILOVER=0 control).
+
+---
+
 ## 0.4.25 — 2026-12-24
 
 ### 修复 · Fixed

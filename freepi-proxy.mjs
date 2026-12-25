@@ -30,6 +30,17 @@ const QUIET_PATHS = new Set(['/dsh/frame/beat', '/dsh/frame/claim', '/me/stats']
 const CLIENT_VERSION = process.env.FREEPI_CLIENT_VERSION || '0.6.42'
 const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors http: https: dsh-app:"
 
+// v0.4.26：模型满载（HTTP 409，code=model_at_capacity）链式故障转移。
+// 请求命中满载时：先同模型等 FAILOVER_MS 重发一次；仍 409 则改用上游建议的
+// suggested_model 重发；再 409 就用建议模型试最后一轮；FAILOVER_MAX 次重试
+// 全部失败才把最后的 409 原样透传（客户端仍看到 busy 提示）。
+// FREEPI_FAILOVER=0 关闭；FREEPI_FAILOVER_MAX 控制重试上限（默认 3：
+// 同模型 1 次 + 建议模型 2 次，总尝试 4 次）；
+// FREEPI_FAILOVER_MS 重发间隔（默认沿用 FREEPI_PROXY_RETRY_MS，再默认 2000 毫秒）。
+const FAILOVER = process.env.FREEPI_FAILOVER !== '0'
+const FAILOVER_MAX = Math.max(0, Number(process.env.FREEPI_FAILOVER_MAX) || 3)
+const FAILOVER_MS = Number(process.env.FREEPI_FAILOVER_MS) || Number(process.env.FREEPI_PROXY_RETRY_MS) || 2000
+
 let sessions = {}
 try {
   sessions = JSON.parse(readFileSync(STORE, 'utf8'))
@@ -446,6 +457,20 @@ const BEAT_BODY = {
   width: 1280, height: 800, input: true, webdriver: false,
 }
 
+// 给所有活动会话各补一拍「横幅在线」。v0.4.26 从 /v1/ 请求入口抽出：
+// 409 满载转移的重发间隔 ≥2 秒，在线窗口窄，重发前同样需要补拍。
+function beatAll() {
+  return Promise.all(Object.entries(sessions).map(async ([id, s]) => {
+    if (!s?.token) return
+    try {
+      await Promise.race([
+        postFrame('/dsh/frame/beat', id, s.token, BEAT_BODY),
+        new Promise((r) => setTimeout(r, 2500)),
+      ])
+    } catch { /* 心跳失败不阻塞调用 */ }
+  }))
+}
+
 function startBeat(installId) {
   if (!SHADOW_BEAT || beats.has(installId)) return
   beats.set(installId, null)
@@ -632,15 +657,7 @@ const server = http.createServer(async (req, res) => {
   // 服务器的在线窗口很窄，3 秒一拍会踩空（实测 3 次里 1 次 403 no_frame）；
   // 调用前这一拍保证请求落地时状态必然新鲜。
   if (SHADOW_BEAT && url.pathname.startsWith('/v1/')) {
-    await Promise.all(Object.entries(sessions).map(async ([id, s]) => {
-      if (!s?.token) return
-      try {
-        await Promise.race([
-          postFrame('/dsh/frame/beat', id, s.token, BEAT_BODY),
-          new Promise((r) => setTimeout(r, 2500)),
-        ])
-      } catch { /* 心跳失败不阻塞调用 */ }
-    }))
+    await Promise.race([beatAll(), new Promise((r) => setTimeout(r, 2500))])
   }
 
   const body = await readBody(req)
@@ -680,6 +697,37 @@ const server = http.createServer(async (req, res) => {
     if (act?.token) headers.authorization = `Bearer ${act.token}`
   }
 
+  // v0.4.26：409 满载链式转移的请求级状态。sendBody 可变——换模型后重新序列化，
+  // content-length 随之更新；modelInfo 为 null（非 JSON / 无 model 字段 / 超大 body）
+  // 表示不参与转移，该请求的行为与 0.4.25 完全一致。
+  let sendBody = body
+  let modelInfo = null
+  let originalModel = null
+  const isModelCall =
+    FAILOVER &&
+    req.method === 'POST' &&
+    url.pathname.startsWith('/v1/') &&
+    Buffer.isBuffer(body) &&
+    body.length > 0 &&
+    body.length < 1048576
+  if (isModelCall) {
+    try {
+      const parsed = JSON.parse(body.toString('utf8'))
+      if (parsed && typeof parsed.model === 'string' && parsed.model) {
+        originalModel = parsed.model
+        modelInfo = { parsed, model: parsed.model }
+      }
+    } catch { /* 非 JSON：不参与转移 */ }
+  }
+  const setModel = (m) => {
+    if (!modelInfo || typeof m !== 'string' || !m || m === modelInfo.model) return false
+    modelInfo.model = m
+    modelInfo.parsed.model = m
+    sendBody = Buffer.from(JSON.stringify(modelInfo.parsed), 'utf8')
+    headers['content-length'] = String(sendBody.length)
+    return true
+  }
+
   // 上游 502/503（网关抖动）或连接错误：整包重发，透明重试。
   // 只在响应还没开始吐字时重试（未 writeHead），已输出的内容不会被复制。
   const RETRY_MS = Number(process.env.FREEPI_PROXY_RETRY_MS) || 2000
@@ -717,6 +765,47 @@ const server = http.createServer(async (req, res) => {
           return
         }
 
+        // v0.4.26：模型满载（409 model_at_capacity）链式转移。
+        // 尝试序列：attempt 0 同模型重发 → attempt≥1 改用上游建议的 suggested_model。
+        // FAILOVER_MAX 次重试仍 409 就落到下方通用路径，把最后的错误原样透传。
+        if (modelInfo && upStatus === 409 && attempt < FAILOVER_MAX && !res.headersSent) {
+          const parts = []
+          let settled = false
+          const finish = (fn) => { if (!settled) { settled = true; fn() } }
+          up.on('data', (c) => parts.push(c))
+          up.on('error', () => finish(() => resolve(forward(attempt + 1))))
+          up.on('end', () => finish(() => {
+            let code = ''
+            let suggested = ''
+            try {
+              const parsed = JSON.parse(Buffer.concat(parts).toString('utf8'))
+              code = String(parsed?.code ?? parsed?.error?.code ?? '')
+              suggested = String(parsed?.suggested_model ?? parsed?.error?.suggested_model ?? '')
+            } catch { /* 非 JSON：不视为满载 */ }
+            if (code !== 'model_at_capacity' || !modelInfo) {
+              // 非满载 409：缓冲体原样透传，行为与旧版一致
+              res.writeHead(upStatus, copy)
+              res.end(Buffer.concat(parts))
+              resolve()
+              return
+            }
+            const prevModel = modelInfo.model
+            if (attempt >= 1) setModel(suggested)
+            const nextModel = modelInfo.model
+            if (logOn) {
+              console.log(new Date().toISOString(), '  UPSTREAM-FAILOVER', req.method, req.url, '->', upStatus, prevModel, '->', nextModel, 'attempt', attempt + 1)
+            }
+            const proceed = () => setTimeout(() => resolve(forward(attempt + 1)), FAILOVER_MS)
+            if (SHADOW_BEAT) {
+              // 在线窗口窄，重发前补一拍（与请求入口同一套节流）
+              Promise.race([beatAll(), new Promise((r) => setTimeout(r, 2500))]).then(proceed, proceed)
+            } else {
+              proceed()
+            }
+          }))
+          return
+        }
+
         // 上游报错时记一笔，定位原生界面「本轮出错」的根因
         if (logOn && upStatus >= 400) {
           console.log(new Date().toISOString(), '  UPSTREAM-ERR', req.method, req.url, '->', upStatus)
@@ -737,6 +826,8 @@ const server = http.createServer(async (req, res) => {
           }
         }
         if (!isFrameHtml) {
+          // v0.4.26：满载转移成功时标注实际作答的模型（响应头仅排障可见）
+          if (modelInfo && modelInfo.model !== originalModel) copy['x-freepi-failover'] = modelInfo.model
           res.writeHead(upStatus, copy)
           up.pipe(res)
           up.on('error', () => { if (!res.writableEnded) res.destroy() })
@@ -799,7 +890,7 @@ const server = http.createServer(async (req, res) => {
       resolve()
     })
 
-    if (body) out.end(body)
+    if (sendBody) out.end(sendBody)
     else out.end()
   })
 
