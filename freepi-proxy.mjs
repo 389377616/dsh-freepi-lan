@@ -26,8 +26,38 @@ const verboseLog = process.env.FREEPI_PROXY_VERBOSE === '1'
 const QUIET_PATHS = new Set(['/dsh/frame/beat', '/dsh/frame/claim', '/me/stats'])
 // v0.4.23：上游 2026-12 起强制客户端版本 ≥0.6.28（free-pi-cli），官方插件自报
 // 0.1.0-beta.3 会被拒（「your free-pi-cli is below the required minimum」）。
-// 反代是全部请求的必经之路，统一改写版本头；FREEPI_CLIENT_VERSION 可覆盖跟进新版。
-const CLIENT_VERSION = process.env.FREEPI_CLIENT_VERSION || '0.6.42'
+// 反代是全部请求的必经之路，统一改写版本头。
+// v0.4.27：门槛自愈——上游已三次抬版本（0.6.28→0.6.42→0.6.45），每次都要改码发版。
+// 现在收到 426 就从错误体解析「required minimum (X)」→ 持久化 version-gate.json →
+// 立即换新版本重发；重启后从文件恢复。优先级：门槛文件 > FREEPI_CLIENT_VERSION > 默认值。
+const DEFAULT_CLIENT_VERSION = process.env.FREEPI_CLIENT_VERSION || '0.6.45'
+const GATE_FILE = process.env.FREEPI_VERSION_GATE_FILE || fileURLToPath(new URL('./version-gate.json', import.meta.url))
+const semverGt = (a, b) => {
+  const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0)
+  const pb = String(b).split('.').map((n) => parseInt(n, 10) || 0)
+  for (let i = 0; i < 3; i++) { if (pa[i] !== pb[i]) return pa[i] > pb[i] }
+  return false
+}
+let CLIENT_VERSION = DEFAULT_CLIENT_VERSION
+try {
+  const gate = JSON.parse(readFileSync(GATE_FILE, 'utf8'))
+  if (typeof gate?.min === 'string' && /^\d+\.\d+\.\d+$/.test(gate.min) && semverGt(gate.min, CLIENT_VERSION)) {
+    CLIENT_VERSION = gate.min
+  }
+} catch { /* 还没有门槛文件：用默认值 */ }
+const persistGate = (min) => {
+  try { writeFileSync(GATE_FILE, JSON.stringify({ min, at: Date.now() }, null, 2), FILE_MODE) } catch { /* 写失败只留内存 */ }
+}
+/** 426 错误体 → 上游要求的最低版本；解析不出更高版本返回 null。 */
+const parseGate = (bodyText) => {
+  const m = String(bodyText || '').match(/required minimum \((\d+\.\d+\.\d+)\)/)
+  if (m) return m[1]
+  let best = null
+  for (const v of String(bodyText || '').matchAll(/\b(\d+\.\d+\.\d+)\b/g)) {
+    if (!best || semverGt(v[1], best)) best = v[1]
+  }
+  return best
+}
 const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors http: https: dsh-app:"
 
 // v0.4.26：模型满载（HTTP 409，code=model_at_capacity）链式故障转移。
@@ -811,6 +841,35 @@ const server = http.createServer(async (req, res) => {
           console.log(new Date().toISOString(), '  UPSTREAM-ERR', req.method, req.url, '->', upStatus)
         }
 
+        // v0.4.27：版本门槛自愈。上游 426 = free-pi-cli 最低版本又抬了，错误体里带
+        // 「required minimum (X)」（JSON / 纯文本两种形态都解析）。解析出更高的 X：
+        // 持久化门槛 → 换新版本头立即重发当前请求（用户侧无感）；解析不出更高版本
+        // （门槛没涨 / 文案变了）就按原样透传。attempt<3 封顶防极端循环。
+        if (upStatus === 426 && attempt < 3 && !res.headersSent) {
+          const parts = []
+          let settled = false
+          const finish = (fn) => { if (!settled) { settled = true; fn() } }
+          up.on('data', (c) => parts.push(c))
+          up.on('error', () => finish(() => resolve(forward(attempt + 1))))
+          up.on('end', () => finish(() => {
+            const min = parseGate(Buffer.concat(parts).toString('utf8'))
+            if (!min || !semverGt(min, CLIENT_VERSION)) {
+              res.writeHead(upStatus, copy)
+              res.end(Buffer.concat(parts))
+              resolve()
+              return
+            }
+            const prev = CLIENT_VERSION
+            CLIENT_VERSION = min
+            persistGate(min)
+            headers['x-client-version'] = CLIENT_VERSION
+            headers['x-freepi-client-version'] = CLIENT_VERSION
+            if (logOn) console.log(new Date().toISOString(), '  VERSION-GATE', req.method, req.url, prev, '->', min, '(persisted, retrying)')
+            resolve(forward(attempt + 1))
+          }))
+          return
+        }
+
         const isFrameHtml = url.pathname === '/dsh/frame' && String(up.headers['content-type'] || '').includes('text/html')
         // v0.4.16：跨设备导入/切换后，本机 frame 的 install_id（queryId）与 sessions 里
         // 的活动会话键（源设备 install_id）可能对不上 → session=no、拿不到 fp_session。
@@ -905,6 +964,10 @@ server.on('error', (error) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`freepi-proxy: http://${HOST}:${PORT} -> ${UPSTREAM}`)
+  // v0.4.27：启动时报告从门槛文件恢复的自愈版本（如有）
+  if (CLIENT_VERSION !== DEFAULT_CLIENT_VERSION) {
+    console.log(`freepi-proxy: version gate ${DEFAULT_CLIENT_VERSION} -> ${CLIENT_VERSION} (${GATE_FILE})`)
+  }
   // v0.4.21：启动自愈——升级（pnpm add 整目录替换）清掉 sessions.json 后，
   // 会话存储为空且池非空时自动认领第一个用户，登录态当场恢复。放在 listen
   // 回调里：此刻模块级 const（beats 等）已全部初始化，startBeat 不会踩 TDZ。

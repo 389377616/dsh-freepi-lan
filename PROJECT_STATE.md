@@ -1,6 +1,18 @@
 # PROJECT_STATE.md — dsh-freepi-lan 当前状态
 
-## 当前状态（2026-12-21 核对）
+## 当前状态（2026-12-30 热修）
+
+> 2026-12-30 上游版本门槛收紧的热修：改代码 + 重启反代 + 实测通过，未推送。
+
+- 发布版本：工作副本 `package.json` 已升 **0.4.27**（GitHub 远端仍为 0.4.26，待推送）
+- 事件：2026-12-30 12:33Z 起上游把 free-pi-cli 最低版本抬到 **0.6.45**（前值 0.6.28），反代自报 0.6.42 被拒，`/v1/chat/completions` 返回 426
+- 修复：`freepi-proxy.mjs` `CLIENT_VERSION` 默认值 0.6.42 → **0.6.45**，并新增**版本门槛自愈**（同日第二批）：上游再 426 时从错误体解析 required minimum → 持久化 `version-gate.json` → 立即重发当前请求；优先级门槛文件 > `FREEPI_CLIENT_VERSION` > 默认值；重启自动恢复，回落不倒退。详见 CHANGELOG 0.4.27
+- 测试：`test-version-gate.mjs` 10/10、`test-failover.mjs` 23/23，`node --check` 通过
+- 重启：杀掉旧反代（pid 7964），guard 8 秒内重拉（新 pid 见日志 12:45:05Z「守护启动」行），`/__fp-users` 200
+- 实测：经代理 POST `/v1/chat/completions`（model=particle）返回 **200**、正常 assistant 回复，426 消失
+- 遗留观察不变（见下节）：模型回复尾部仍带 freepi 官方「第三方工具将来会被拦截」预告，预案不变
+
+## 历史核对（2026-12-21）
 
 > 本节为 2026-12-21 维护核对结论：只读核验 + 文档校准，未改代码、未发新版本、未推送、未重启进程。
 

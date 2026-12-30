@@ -1,5 +1,16 @@
 ---
 
+## 0.4.27 — 2026-12-30
+
+### 修复 · Fixed
+
+**上游版本门槛提到 0.6.45，模型调用报 426「your free-pi-cli 0.6.42 is below the required minimum (0.6.45)」。** 2026-12-30 起 FreePi 上游把 free-pi-cli 最低版本从 0.6.28 提到 0.6.45，反代默认自报的 `0.6.42` 落到门槛之下，`/v1/chat/completions` 返回 426。这是同一个版本门槛的第三次收紧（0.6.28→0.6.42→0.6.45），改法与 0.4.24 相同：`freepi-proxy.mjs` 的 `CLIENT_VERSION` 默认值提到 `0.6.45`（`FREEPI_CLIENT_VERSION` 环境变量仍可覆盖）。实测：改完杀掉旧反代、guard 8 秒内重拉新代码，经代理 POST `/v1/chat/completions`（model=particle）返回 **200**、正常 assistant 回复，426 消失。这次是**追赶式升级**——上游已两次在两次发布之间抬门槛（0.6.42 是 12-21 的上游最新，12-30 就不够用了），后续上游再抬时优先用 `FREEPI_CLIENT_VERSION` 环境变量热覆盖应急，同时跟进改默认值。
+
+**版本门槛自愈：上游再抬门槛不再需要发版，426 一次自动跟涨。** 上面那条是同一门槛的第三次收紧（0.6.28→0.6.42→0.6.45），每次都得改默认值+重启反代。0.4.27 直接把「追赶」自动化：反代收到上游 426 时，从错误体解析要求的最低版本（优先匹配「required minimum (X)」文案，JSON 与纯文本都认；兜底取错误体里出现的最大 semver），把 X 持久化到插件目录的 `version-gate.json`，**立即换新版本头重发当前请求**——用户侧无感，这一轮对话不失败；之后的请求与 `fetchQuota`/`postFrame` 心跳全部自动用新版本。重启后启动即从门槛文件恢复（并打一行 `version gate X -> Y` 日志）。优先级：门槛文件 > `FREEPI_CLIENT_VERSION` 环境变量 > 默认值（0.6.45）；门槛回落时已持久化的高版本不倒退（上游从不会要求「更旧」，持久值只会 ≥ 最低要求）。解析不出更高版本（门槛没涨、文案变了、body 与当前版本相同）时按原样透传，不瞎猜；重发封顶 3 次防极端循环。没有做「自报超高版本」方案：上游除了最低门槛还可能按版本做功能开关，自报一个不存在的 99.x 是赌它不检查。离线集成测试 `test-version-gate.mjs` 10 项全过（JSON/纯文本自愈、重启恢复、门槛回落不倒退、9.99.99 极端值），既有 `test-failover.mjs` 23 项回归全过。
+
+"Two fixes in one: the immediate bump (upstream raised the free-pi-cli minimum to 0.6.45, so the proxy's self-reported 0.6.42 failed /v1/chat/completions with 426) and the permanent cure — the proxy now self-heals the version gate. On upstream 426 it parses the required minimum from the error body ('required minimum (X)', JSON or plain text, falling back to the largest semver found), persists it to version-gate.json, and immediately retries the current request with the new version header, so the user's turn never fails; all later requests and the quota/frame beats use the healed version. On restart the gate is restored from the file (with a startup 'version gate X -> Y' log line). Precedence: gate file > FREEPI_CLIENT_VERSION env > default (0.6.45). A persisted version never steps down when the gate drops. If the body yields nothing higher than the current version, the 426 passes through unchanged; heals are capped at 3 retries. Deliberately NOT shipping a 'report a huge version' approach — upstream may feature-gate or sanity-check by version. New offline suite test-version-gate.mjs: 10/10; existing test-failover.mjs regression: 23/23.
+---
+
 ## 0.4.26 — 2026-12-26
 
 ### 新增 · Added

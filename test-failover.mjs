@@ -14,7 +14,9 @@ const UP_PORT = 18790
 const PX_PORT = 18791
 const PX2_PORT = 18792 // FAILOVER=0 对照组
 const STORE = join(HERE, '.tmp-test-sessions.json')
+const STATE = join(HERE, '.tmp-test-state.json')
 rmSync(STORE, { force: true })
+rmSync(STATE, { force: true })
 
 // ---------- 假上游 ----------
 const seen = [] // { model, count } 按到达顺序外的时间聚合，供断言差值
@@ -100,6 +102,7 @@ const baseEnv = {
   FREEPI_UPSTREAM: `http://127.0.0.1:${UP_PORT}`,
   FREEPI_PROXY_HOST: '127.0.0.1',
   FREEPI_PROXY_STORE: STORE,
+  FREEPI_STATE_FILE: STATE,
   FREEPI_FAILOVER_MS: '50',
   FREEPI_PROXY_RETRY_MS: '50',
   FREEPI_PROXY_LOG: '0',
@@ -222,6 +225,7 @@ proxy1.kill()
 proxy2.kill()
 upstream.close()
 rmSync(STORE, { force: true })
+rmSync(STATE, { force: true })
 
 console.log(`\n${pass} passed, ${fail} failed`)
 if (fail > 0) { failMsgs.forEach((m) => console.log('  - ' + m)); process.exit(1) }
