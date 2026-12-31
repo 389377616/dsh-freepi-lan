@@ -11,6 +11,12 @@
 - 重启：杀掉旧反代（pid 7964），guard 8 秒内重拉（新 pid 见日志 12:45:05Z「守护启动」行），`/__fp-users` 200
 - 实测：经代理 POST `/v1/chat/completions`（model=particle）返回 **200**、正常 assistant 回复，426 消失
 - 遗留观察不变（见下节）：模型回复尾部仍带 freepi 官方「第三方工具将来会被拦截」预告，预案不变
+- **2026-12-30 晚间：免费额度路线终结，插件已卸载（用户决定）**。上游把 `ads_required` 暂停升级到 IP/设备级：三组对照实验（dbA/主号 × 0.6.45/0.6.48 × 带/不带 x-turn-id）全部 200+拦截文案+usage 0+0，含 21:52 还放行的 dba1796——21:41 的地区伪装变体探测（zh-CN/America/New_York 头部轮换轰炸 /ads/next）大概率触发设备级风控。广告库存 204 + IP 暂停 ⇒ free 路线死局
+- 卸载执行记录：guard 有**多个实例**（引擎每次启动都 spawn 一个，pid 文件只记最新，杀一个另一个还在自愈）——必须按 CommandLine 全量清杀；两个 profile（desktop/web）的 package.json deps/bundles、patch 层 freepi-lan 块与 freepi 块的 gateway 覆盖全部清除；安装目录已删。运行态备份：`E:\Github\dsh-freepi-lan-backup-{users,sessions,state}.json`
+- 重装路径：`dsh plugin add github:389377616/dsh-freepi-lan`（0.4.27 已在远端），用户池经 `/__fp-users/import` 恢复备份 JSON；注意重装后 ads_required 状态跟 IP 走，不跟插件走
+- **2026-12-30 深夜：全部恢复 + 风控本质确认。** ① IP 暂停是滚动临时的：23:05 复测两账号 node 直连全部放行（形状从未失效）→ 23:5x 又拦 → 触发⇄冷却周期短；② 用户卸载后官方直连 45 分钟一直正常 + 反代恢复后立刻 0+0 ⇒ **上游区分「真实浏览器横幅心跳」与「代理虚拟心跳」**，真实横幅可见时持续放行——反代的价值场景只剩「隐藏横幅/跨设备」，代价是周期性拦截；③ 插件已重装回 web profile（v0.4.27 tarball + install.mjs + 池子备份恢复，guard/反代 8788 在岗），**引擎尚未重启，当前会话仍为官方直连（最稳态）**；重启引擎后反代接管
+- 重装踩坑记录（三条，均已排掉）：a) 插件管理器重装留半成品空目录（GitHub 抖动）→ 手动从 v0.4.27 tarball 安装；b) `dsh-freepi-lan` 目录变**悬空 Junction**（指向已删除的 desktop 目录）→ cmd rmdir 删链接后重建真实目录；c) install.mjs 从安装副本内部跑会写**自指 deps（link: 自己）**并建自指 Junction（ELOOP，一切读写静默失败）——正确 deps 形态是 desktop 的 `github:389377616/dsh-freepi-lan`（guard 尊重远端源不改写）；今后 install.mjs 一律从工作副本跑
+- 发版流程补丁：gh-push 的 tag 命名 `dsh-freepi-lan_v*` 插件管理器不识别（它只认 `v*`），且 gh-push 建 Release 未上传 tgz 资产导致重装失败——已在 v0.4.27 手动补 tag+Release+双 tgz 资产；今后发版需手动补 v* tag 与资产
 
 ## 历史核对（2026-12-21）
 
