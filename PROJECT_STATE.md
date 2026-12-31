@@ -1,6 +1,17 @@
 # PROJECT_STATE.md — dsh-freepi-lan 当前状态
 
-## 当前状态（2026-12-30 热修）
+## 当前状态（2026-12-31 guard 升级竞争修复）
+
+> 0.4.32：修复 guard 守护进程把正常升级/卸载当破坏处理、与 pnpm 竞争重建出自指死链（ELOOP）导致插件无法升级的问题。Android web profile 现场实证，已推送。
+
+- 触发：Android（dsh-go web profile）`dsh plugin add dsh-freepi-lan` 升级失败——guard ① 把市场写入的 semver specifier 回写成自指 `link:`（远端白名单漏裸 semver），② pnpm 清掉 node_modules 条目后重建，自指保护被 `realpathSync(LINK)` ENOENT 短路（`HERE === LINK` 比较在同一个 try 里被跳掉），建出 target=自身死链，后续一切 pnpm 操作 ELOOP，只能手杀 guard 删死链重装
+- 三层修复（guard.mjs）：包管理器活动让位 30 秒（package.json / pnpm-lock.yaml / node_modules/.modules.yaml mtime 变动即静默）；回写判定反转（只补缺失或错向 link:，semver/npm:/file:/远端源一律尊重；入口形态 HERE===LINK 一个字不写）；自指保护重写（resolve 比较先于 realpath + 建后回读校验，死链当场拆除走复制兜底）
+- 生命周期配套：`install.mjs --stop-guard`（pid 身份确认；POSIX SIGHUP 优雅退出，Windows SIGTERM + 反代显式停）；反代独立 pid 文件 `freepi-lan-proxy.pid`；两个 pid 文件由 stopGuard/卸载路径代清；guard 新增 pnpm remove 式卸载识别（插件目录+deps 声明同时消失持续 10 秒 → guard 退出让位，判定优先于让位窗口）；package.json 挂 `preuninstall` 钩子
+- 验证：行为级 12/12（semver 不回写 / 错向修回 / 入口形态不建链不注入 / 拆链重建非自指）+ 端到端竞争 17/17（真实 guard 进程 vs 模拟 pnpm：升级竞走后 specifier 不回写、条目为新版且非自指、guard 存活；卸载形态 guard ≤25s 退出且删除状态不复活；--stop-guard Windows 无 SIGHUP 路径全过）+ 回归 4 套件 55 项全过
+- 版本：0.4.32（package.json + CHANGELOG 中英双语条目）；本轮推送含文档四件套同步
+- 未采纳留档：sessions.json 移出 node_modules 会丢全部登录令牌（用户池可经导入恢复但活动会话要重登），让位窗口 + 建链校验已消解竞争，数据搬迁留作后续单独评审
+
+## 台账：2026-12-30 版本门槛热修与卸载/重装（历史）
 
 > 2026-12-30 上游版本门槛收紧的热修：改代码 + 重启反代 + 实测通过，未推送。
 

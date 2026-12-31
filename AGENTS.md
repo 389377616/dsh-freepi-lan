@@ -21,6 +21,10 @@
   guard 15 秒内重拉新代码
 - 验证反代是否新代码：POST 一次 `/v1/chat/completions`（body 带 model 字段），看插件目录 state.json
   是否落盘——新代码在转发前就写盘
+- （v0.4.32 起）升级/卸载不用手杀 guard：pnpm 动 profile 时 guard 自动让位 30 秒；`node install.mjs
+  --stop-guard` 可显式停掉 guard+反代（自动清 pid 文件）；条目+deps 声明同时消失 10 秒 guard 也会
+  自行退出让位。npm 生命周期 `preuninstall` 已挂 --stop-guard
+- guard pid 文件两个：`freepi-lan-guard.pid` + `freepi-lan-proxy.pid`（logs 目录），卸载路径会代清
 
 ## 验证习惯
 

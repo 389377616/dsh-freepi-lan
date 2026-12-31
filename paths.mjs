@@ -72,6 +72,7 @@ export const LOG_DIR = (() => {
 })()
 
 export const PIDFILE = join(LOG_DIR, 'freepi-lan-guard.pid')
+export const PROXY_PIDFILE = join(LOG_DIR, 'freepi-lan-proxy.pid')
 export const PROXY_LOG = join(LOG_DIR, 'freepi-lan.log')
 export const GUARD_LOG = join(LOG_DIR, 'freepi-lan-guard.log')
 export const PAIRING_LOG = join(LOG_DIR, 'freepi-lan-pairing.log')

@@ -1,0 +1,9 @@
+2026-12-31T12:36:15.137Z 守护启动 pid=20304 platform=win32 dshHome=C:\Users\admin\.dsh logDir=C:\Users\admin\AppData\Local\Temp\freepi-e2e-upgrade\logs store=C:\Users\admin\AppData\Local\Temp\freepi-e2e-upgrade\profile\node_modules\dsh-freepi-lan\sessions.json profile=C:\Users\admin\AppData\Local\Temp\freepi-e2e-upgrade\profile proxy=127.0.0.1:10041
+2026-12-31T12:36:20.157Z 检测到包管理器活动（package.json / lockfile 变动），自愈让位 30 秒
+2026-12-31T12:36:40.173Z 检测到插件目录与 dependencies 同时消失且持续（pnpm remove 式卸载）：自愈停止，guard 退出让位
+2026-12-31T12:36:40.174Z 检测到用户主动卸载：自愈全部停止，反代随 guard 结束，guard 退出
+2026-12-31T12:36:40.921Z 守护启动 pid=17100 platform=win32 dshHome=C:\Users\admin\.dsh logDir=C:\Users\admin\AppData\Local\Temp\freepi-e2e-uninstall\logs store=C:\Users\admin\AppData\Local\Temp\freepi-e2e-uninstall\profile\node_modules\dsh-freepi-lan\sessions.json profile=C:\Users\admin\AppData\Local\Temp\freepi-e2e-uninstall\profile proxy=127.0.0.1:10060
+2026-12-31T12:36:45.932Z 检测到包管理器活动（package.json / lockfile 变动），自愈让位 30 秒
+2026-12-31T12:36:55.940Z 检测到插件目录与 dependencies 同时消失且持续（pnpm remove 式卸载）：自愈停止，guard 退出让位
+2026-12-31T12:36:55.952Z 检测到用户主动卸载：自愈全部停止，反代随 guard 结束，guard 退出
+2026-12-31T12:36:56.575Z 守护启动 pid=22348 platform=win32 dshHome=C:\Users\admin\.dsh logDir=C:\Users\admin\AppData\Local\Temp\freepi-e2e-stop\logs store=C:\Users\admin\AppData\Local\Temp\freepi-e2e-stop\profile\node_modules\dsh-freepi-lan\sessions.json profile=C:\Users\admin\AppData\Local\Temp\freepi-e2e-stop\profile proxy=127.0.0.1:10070

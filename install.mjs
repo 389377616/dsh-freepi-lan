@@ -8,10 +8,11 @@
 //
 // 在 Windows / macOS / Linux / Android(proot) 上行为一致：
 // 不调用 bash、不依赖 chmod、不依赖符号链接权限。
-import { existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, copyFileSync, cpSync, writeFileSync } from 'node:fs'
-import { join, resolve, sep } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, copyFileSync, cpSync, unlinkSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve, sep } from 'node:path'
 
-import { HERE, IS_WIN, PLATFORM, describeEnv, dshHome, isWritable, toLinkSpec } from './paths.mjs'
+import { HERE, IS_WIN, PIDFILE, PROXY_PIDFILE, PLATFORM, describeEnv, dshHome, isWritable, toLinkSpec } from './paths.mjs'
+import { pidMatches } from './proc.mjs'
 
 const PKG = 'dsh-freepi-lan'
 const args = process.argv.slice(2)
@@ -25,6 +26,7 @@ const opt = (name, fallback) => {
 const PROFILE_NAME = opt('--profile', 'web')
 const MODE_CHECK = flag('--check')
 const MODE_UNINSTALL = flag('--uninstall')
+const MODE_STOP_GUARD = flag('--stop-guard')
 
 const HOME = dshHome()
 const PROFILE_DIR = resolve(opt('--dir', join(HOME, 'profiles', PROFILE_NAME)))
@@ -79,11 +81,18 @@ function linkOrCopy() {
   // v0.4.18：防自引用。插件目录（HERE）与 node_modules 连接（LINK）重合、
   // 或 LINK 落在 HERE 之内时，symlinkSync 会造出指向自身的链接——引擎
   // realpath 解析时 ELOOP 死循环、致命退出（2026-12-17 手机实测）。
-  const hereAbs = resolve(HERE)
+  // 比较前先把 HERE canonical 化（realpath）：npm 真实目录安装的形态里
+  // profile/node_modules/dsh-freepi-lan 就是插件本尊，已重合，什么都不建。
+  // （realpath 失败说明 HERE 不存在， symlink 也无从谈起，直接放弃。）
+  let hereAbs
+  try { hereAbs = resolve(realpathSync(HERE)) } catch {
+    bad(`插件目录不存在：${HERE}，无法连接 node_modules`)
+    return false
+  }
   const linkAbs = resolve(LINK)
   if (hereAbs === linkAbs || linkAbs.startsWith(hereAbs + sep)) {
-    bad(`插件目录与 node_modules 连接路径重合（${linkAbs}），拒绝创建自引用链接`)
-    return false
+    say(`  [i]  插件目录即 node_modules 条目（${linkAbs}），无需连接`)
+    return true
   }
 
   // 已存在且是目录 → 直接在原位更新（junction / 复制形态都一样）
@@ -128,9 +137,21 @@ function patchProfile() {
 
   const changes = []
 
+  let hereAbs
+  try { hereAbs = resolve(realpathSync(HERE)) } catch { hereAbs = resolve(HERE) }
   const deps = (doc.dependencies && typeof doc.dependencies === 'object') ? doc.dependencies : {}
   const want = toLinkSpec(HERE)
-  if (deps[PKG] !== want) { deps[PKG] = want; doc.dependencies = deps; changes.push('dependencies') }
+  // 与 guard 同一套判定（v0.4.32）：semver / npm: / file: / 远端源一律尊重不回写，
+  // 只有缺失或错向 link: 才补写；且 HERE 就是 node_modules 条目（npm 真实目录
+  // 形态）时 link: 必然自指，一个字都不能写——否则 add 升级按声明重建出自指死链。
+  const curLinkTarget = (typeof deps[PKG] === 'string' && deps[PKG].startsWith('link:'))
+    ? resolve(deps[PKG].slice(5))
+    : null
+  const missing = deps[PKG] === undefined
+  const mislinked = curLinkTarget !== null && curLinkTarget !== hereAbs
+  if ((missing || mislinked) && hereAbs !== resolve(LINK)) {
+    deps[PKG] = want; doc.dependencies = deps; changes.push('dependencies')
+  }
 
   const profile = (doc.dsh && typeof doc.dsh === 'object' && doc.dsh.profile && typeof doc.dsh.profile === 'object')
     ? doc.dsh.profile : null
@@ -161,7 +182,38 @@ function patchProfile() {
 
 /* ── 卸载 ────────────────────────────────────────────────── */
 
+/**
+ * 停掉在岗的 guard（带身份确认，pid 复用不会误杀）。
+ * 非 Windows 发 SIGHUP：guard 把它当卸载意图，写墓碑、停反代、干净退出；
+ * Windows 直接终止（反代由 guard 的 exit 兜底或由看门狗随 pid 消亡停止拉起）。
+ * `dsh plugin remove` / npm 生命周期 preuninstall 都会调到。
+ */
+function stopGuard() {
+  say('守护进程')
+  let pid = 0
+  try { pid = Number(readFileSync(PIDFILE, 'utf8').trim()) } catch { /* 没有 pid 文件 */ }
+  if (pidMatches(pid, 'guard.mjs')) {
+    try { process.kill(pid, IS_WIN ? 'SIGTERM' : 'SIGHUP') } catch { /* 已退出 */ }
+    ok(`已通知 guard（pid=${pid}）退出`)
+  } else {
+    say('  [i]  守护不在岗（pid 文件缺失或身份不符），无需停止')
+  }
+  // 反代单独停：Windows 上没有 SIGHUP 链，guard 被直接终止时反代会变孤儿；
+  // 即使 guard 走了优雅退出，也显式确认一次，升级覆盖安装要求端口必须让出来。
+  let ppid = 0
+  try { ppid = Number(readFileSync(PROXY_PIDFILE, 'utf8').trim()) } catch { /* 没有 */ }
+  if (pidMatches(ppid, 'freepi-proxy')) {
+    try { process.kill(ppid, 'SIGTERM') } catch { /* 已退出 */ }
+    ok(`已通知反代（pid=${ppid}）退出`)
+  }
+  // Windows 上 SIGTERM 对 Node 是硬终止：guard 没机会自己清 pid 文件，这里代清。
+  // 留着陈旧 pid 文件会让 index.js 的 guardAlive 误判"在岗"（pid 复用风险）。
+  try { unlinkSync(PIDFILE) } catch { /* 没有就算了 */ }
+  try { unlinkSync(PROXY_PIDFILE) } catch { /* 没有就算了 */ }
+}
+
 function uninstall() {
+  stopGuard()
   say('卸载')
   try {
     const doc = JSON.parse(readFileSync(PROFILE_PKG, 'utf8'))
@@ -177,8 +229,8 @@ function uninstall() {
   try { rmSync(join(HERE, 'sessions.json'), { force: true }); ok('已清除本地令牌') } catch { /* 无 */ }
 
   say('')
-  say('守护进程和反代不会自动退出，重启引擎后不再加载本插件。')
-  say('要立刻停掉：结束系统里的 guard.mjs / freepi-proxy.mjs 进程。')
+  say('guard 已通知退出（反代随之结束）；若 freepi-proxy.mjs 仍有残留，结束该进程即可。')
+  say('重启引擎后不再加载本插件。')
 }
 
 /* ── 主流程 ─────────────────────────────────────────────── */
@@ -195,6 +247,11 @@ if (!envReport()) {
 
 if (MODE_CHECK) {
   say('检查完成（--check 没有改动任何文件）。')
+  process.exit(0)
+}
+
+if (MODE_STOP_GUARD) {
+  stopGuard()
   process.exit(0)
 }
 
