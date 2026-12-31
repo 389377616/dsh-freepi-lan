@@ -1,5 +1,15 @@
 ---
 
+## 0.4.34 — 2027-01-01
+
+### 修复 · Fixed
+
+**多用户切换后「This conversation belongs to another Freepi account」仍复发——真正的「对话归属」判定键不是 `x-session-id`，而是请求体里的 system prompt 内容；0.4.31 的头前缀从未影响过它。** 真机抓包对照（Android dshgo，会话 session-263851b2，owner=389377616）：切到 dba1796 后同一 body 被拒；同一 body 换全新 `x-session-id`（前缀已正确改写为 `dba1796:…`、令牌亦为 dba）仍被拒；把 body 里的 system prompt 追加一个标记 → 立即被接受并正常流式回复；改最后一条消息、删 tools、改 model → 依旧被拒。结论：上游按 system prompt 内容把「对话」绑死在首次使用它的账号上，与 `x-session-id` 无关（前缀机制是安慰剂）。修复：`FREEPI_SESSION_PER_ACCOUNT` 开启时，反代在 `/v1/` POST 的 JSON 请求体里给 system prompt 追加按当前活动账号稳定的命名空间标记 `[freepi-lan-namespace: <handle>]`（无 system 消息则在最前插入一条只含标记的 system 消息），同一账号恒定、不同账号互不相同——切号续聊上游视为新对话，绑定校验永不触发；命名空间由 `activeAccountNamespace()` 统一计算（令牌反查用户池纠偏，与 0.4.33 同源）。顺带修正 `modelInfo.parsed` 复用同一 parsedBody，避免 409 模型切换重新序列化时丢掉标记。`FREEPI_SESSION_PER_ACCOUNT=0` 关闭回退旧行为。离线回归：test-session-namespace 16 项（新增 body 标记三例）+ failover 23 + version-gate 10 + notice-heal 11 全过。
+
+"Real-device capture (Android dshgo, session 263851b2, owner 389377616): after switching to dba1796 the same body was rejected; with a brand-new x-session-id (prefix correctly rewritten to dba1796:… and token = dba) still rejected; appending one marker to the system prompt in the body → accepted and streamed normally; altering the last message, removing tools, or changing model → still rejected. Conclusion: upstream ties the conversation to the first account by the system-prompt content, not by x-session-id (the header prefix was a placebo). Fix: with FREEPI_SESSION_PER_ACCOUNT on, the proxy appends an account-stable namespace marker `[freepi-lan-namespace: <handle>]` to the system prompt of /v1/ POST JSON bodies (inserts a marker-only system message when none exists); stable per account, distinct across accounts — upstream sees a new conversation after a switch and the binding check never fires. `activeAccountNamespace()` computes it once (token→pool reconciliation, same source as 0.4.33). modelInfo.parsed now reuses the same parsedBody so a 409 model failover re-serialization keeps the marker. FREEPI_SESSION_PER_ACCOUNT=0 disables. Offline: test-session-namespace 16 (3 new body-marker cases) + failover 23 + version-gate 10 + notice-heal 11 all pass."
+
+---
+
 ## 0.4.33 — 2026-12-31
 
 ### 修复 · Fixed

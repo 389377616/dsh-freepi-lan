@@ -22,7 +22,7 @@ const upstream = http.createServer((req, res) => {
   req.on('data', (c) => chunks.push(c))
   req.on('end', () => {
     if (req.url.startsWith('/v1/')) {
-      seen.push({ path: req.url, sid: req.headers['x-session-id'], auth: req.headers.authorization || '' })
+      seen.push({ path: req.url, sid: req.headers['x-session-id'], auth: req.headers.authorization || '', reqBody: Buffer.concat(chunks).toString('utf8') })
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ ok: true, answer: 'pong' }))
       return
@@ -99,7 +99,7 @@ function check(name, cond, detail = '') {
   if (cond) { pass++; console.log(`  ok   ${name}`) }
   else { fail++; failMsgs.push(`${name}${detail ? ` — ${detail}` : ''}`); console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ''}`) }
 }
-const call = (port, { sid, path = '/v1/chat/completions' } = {}) => new Promise((resolve, reject) => {
+const call = (port, { sid, path = '/v1/chat/completions', body } = {}) => new Promise((resolve, reject) => {
   const req = http.request(
     { host: '127.0.0.1', port, path, method: 'POST',
       headers: { 'content-type': 'application/json', ...(sid ? { 'x-session-id': sid } : {}) } },
@@ -110,7 +110,7 @@ const call = (port, { sid, path = '/v1/chat/completions' } = {}) => new Promise(
     },
   )
   req.on('error', reject)
-  req.end(JSON.stringify({ model: 'particle', messages: [{ role: 'user', content: 'hi' }] }))
+  req.end(body ?? JSON.stringify({ model: 'particle', messages: [{ role: 'user', content: 'hi' }] }))
 })
 const shift = () => seen.shift()
 
@@ -191,6 +191,39 @@ await call(PORTS.remguard, { sid: 'sess-9' })
 r = shift()
 check('J2 换令牌不继承旧 handle', r?.sid === 'tokNew22222:sess-9', `sid=${r?.sid}`)
 check('J3 换令牌后鉴权为新令牌', r?.auth === 'Bearer tokNew22222', `auth=${r?.auth}`)
+
+// K：v0.4.34 system prompt 账号命名空间——上游的「对话归属」绑定键是 system prompt
+// 内容而不是 x-session-id：反代必须给 system prompt 追加账号标记，且不同账号
+// 的标记互不相同（切号后上游才会视为新对话）。
+const withSystem = (sys) => JSON.stringify({ model: 'particle', messages: [{ role: 'system', content: sys }, { role: 'user', content: 'hi' }] })
+const sysText = (reqBody) => {
+  try {
+    const j = JSON.parse(reqBody)
+    const s = j.messages.find((m) => m.role === 'system')
+    const c = s?.content
+    return Array.isArray(c) ? c.map((x) => x?.text ?? '').join('') : String(c ?? '')
+  } catch { return '' }
+}
+await call(PORTS.alice, { sid: 'sess-k', body: withSystem('SYS-ORIGINAL') })
+r = shift()
+check('K1 alice system prompt 带账号标记', sysText(r?.reqBody).includes('[freepi-lan-namespace: alice]') && sysText(r?.reqBody).includes('SYS-ORIGINAL'), `sys=${sysText(r?.reqBody).slice(-60)}`)
+await call(PORTS.bob, { sid: 'sess-k', body: withSystem('SYS-ORIGINAL') })
+r = shift()
+check('K2 bob 的标记与 alice 不同', sysText(r?.reqBody).includes('[freepi-lan-namespace: bob]') && !sysText(r?.reqBody).includes('alice'), `sys=${sysText(r?.reqBody).slice(-60)}`)
+await call(PORTS.alice, { sid: 'sess-k', body: withSystem('SYS-ORIGINAL') })
+r = shift()
+check('K3 同账号标记稳定', sysText(r?.reqBody).match(/\[freepi-lan-namespace: [^\]]+\]/g)?.join(',') === '[freepi-lan-namespace: alice]', `sys=${sysText(r?.reqBody).slice(-60)}`)
+await call(PORTS.alice, { sid: 'sess-k' })
+r = shift()
+{
+  let j = null
+  try { j = JSON.parse(r?.reqBody) } catch {}
+  const first = j?.messages?.[0]
+  check('K4 无 system 消息时补一条带标记的 system', first?.role === 'system' && String(first?.content).includes('[freepi-lan-namespace: alice]'), `first=${JSON.stringify(first)?.slice(0, 80)}`)
+}
+await call(PORTS.weird, { sid: 'sess-k', body: withSystem('SYS-ORIGINAL') })
+r = shift()
+check('K5 开关关闭时不加标记', !sysText(r?.reqBody).includes('freepi-lan-namespace'), `sys=${sysText(r?.reqBody).slice(-60)}`)
 
 // ---------- 收尾 ----------
 for (const p of proxies) p.kill()

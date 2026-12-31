@@ -296,6 +296,23 @@ function quotaPct(d) {
 
 const activeInstallId = () => Object.keys(sessions).find((id) => sessions[id]?.token) || ''
 
+/**
+ * 活动账号的命名空间标识（v0.4.34）：handle 以令牌为准——池条目以 handle 为键、
+ * 存的正是该账号令牌，二者必然同账号；查不到时退回令牌前 12 位。
+ * 会话前缀与会话体 system prompt 标记都用它，保证「命名空间 ≡ 鉴权账号」。
+ */
+function activeAccountNamespace() {
+  const act = sessions[activeInstallId()]
+  let rawHandle = String(act?.handle || '')
+  if (act?.token) {
+    const poolHit = Object.values(pool.users).find((u) => u?.token === act.token && u?.handle)
+    if (poolHit) rawHandle = poolHit.handle
+  }
+  const handle = rawHandle.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 32)
+  const token = String(act?.token || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 12)
+  return handle || token
+}
+
 /** 活动会话与池对账：登录得到新令牌时登记进池（按 handle；没 handle 就按令牌找旧条目）。 */
 function reconcilePool(installId, token, handle) {
   const users = pool.users
@@ -834,19 +851,8 @@ const server = http.createServer(async (req, res) => {
   if (SESSION_PER_ACCOUNT && url.pathname.startsWith('/v1/')) {
     const sid = headers['x-session-id']
     if (typeof sid === 'string' && sid && !sid.includes(':')) {
-      const act = sessions[activeInstallId()]
-      // v0.4.33：handle 以令牌为准。活动条目的 handle 若与令牌不同源（切换瞬间
-      // 的中间态），前缀会指向旧账号的命名空间而鉴权却是新账号——上游正好报
-      // 「belongs to another Freepi account」。用户池以 handle 为键、令牌为账号
-      // 令牌，二者必然同账号：按活动令牌反查池条目纠偏，查不到再退回令牌前 12 位。
-      let rawHandle = String(act?.handle || '')
-      if (act?.token) {
-        const poolHit = Object.values(pool.users).find((u) => u?.token === act.token && u?.handle)
-        if (poolHit) rawHandle = poolHit.handle
-      }
-      const handle = rawHandle.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 32)
-      const token = String(act?.token || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 12)
-      if (handle || token) headers['x-session-id'] = `${handle || token}:${sid}`
+      const ns = activeAccountNamespace()
+      if (ns) headers['x-session-id'] = `${ns}:${sid}`
     }
   }
 
@@ -856,6 +862,41 @@ const server = http.createServer(async (req, res) => {
   let sendBody = body
   let modelInfo = null
   let originalModel = null
+
+  // v0.4.34：上游「对话属于哪个账号」的绑定键是请求体里的 system prompt 内容，
+  // 不是 x-session-id 头（实测：同一 body 换全新 x-session-id 仍被拒；改 system
+  // prompt 一个字节即被接受；改最后一条消息/删 tools 无效）。0.4.31 的头前缀
+  // 从未影响过这条判定。这里把账号命名空间写进 system prompt：同一账号稳定、
+  // 不同账号互不相同 → 切号后上游视为新对话，不再报「belongs to another
+  // Freepi account」。没有 system 消息时在最前插入一条只含标记的 system 消息。
+  let parsedBody = null
+  if (
+    SESSION_PER_ACCOUNT &&
+    req.method === 'POST' &&
+    url.pathname.startsWith('/v1/') &&
+    Buffer.isBuffer(body) &&
+    body.length > 0 &&
+    body.length < 8388608
+  ) {
+    try { parsedBody = JSON.parse(body.toString('utf8')) } catch { parsedBody = null }
+    if (parsedBody && Array.isArray(parsedBody.messages)) {
+      const ns = activeAccountNamespace()
+      if (ns) {
+        const marker = `\n\n[freepi-lan-namespace: ${ns}]`
+        const sys = parsedBody.messages.find((m) => m && m.role === 'system')
+        if (sys) {
+          if (typeof sys.content === 'string') sys.content += marker
+          else if (Array.isArray(sys.content)) sys.content.push({ type: 'text', text: marker })
+          else sys.content = `${sys.content ?? ''}${marker}`
+        } else {
+          parsedBody.messages.unshift({ role: 'system', content: `[freepi-lan-namespace: ${ns}]` })
+        }
+        sendBody = Buffer.from(JSON.stringify(parsedBody), 'utf8')
+        headers['content-length'] = String(sendBody.length)
+      }
+    }
+  }
+
   const isModelCall =
     FAILOVER &&
     req.method === 'POST' &&
@@ -864,13 +905,13 @@ const server = http.createServer(async (req, res) => {
     body.length > 0 &&
     body.length < 1048576
   if (isModelCall) {
-    try {
-      const parsed = JSON.parse(body.toString('utf8'))
-      if (parsed && typeof parsed.model === 'string' && parsed.model) {
-        originalModel = parsed.model
-        modelInfo = { parsed, model: parsed.model }
-      }
-    } catch { /* 非 JSON：不参与转移 */ }
+    if (!parsedBody) {
+      try { parsedBody = JSON.parse(body.toString('utf8')) } catch { parsedBody = null }
+    }
+    if (parsedBody && typeof parsedBody.model === 'string' && parsedBody.model) {
+      originalModel = parsedBody.model
+      modelInfo = { parsed: parsedBody, model: parsedBody.model }
+    }
   }
   const setModel = (m) => {
     if (!modelInfo || typeof m !== 'string' || !m || m === modelInfo.model) return false
