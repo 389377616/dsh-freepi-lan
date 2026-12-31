@@ -1,5 +1,25 @@
 ---
 
+## 0.4.29 — 2026-12-31
+
+### 修复 · Fixed
+
+**「新增用户」后横幅不回登录页、旧账号取消不掉。** 点「＋ 新增用户」后 `clear-active` 实际执行成功（sessions.json 已清空、旧令牌备份进池），但横幅 iframe 从未被重载——运行日志里 0 次 `GET /dsh/frame`，旧 iframe 每 3 秒的心跳被墓碑拦下刷屏 `resurrect blocked`，横幅也就永远收不到「signedIn:false」广播，`data-fp-lan-hidden` 一直挂着、登录页出不来。三个叠加缺陷一次修掉（都在 client.js）：① `bannerIframes()` 用顶层 `querySelectorAll` 找横幅 iframe，新版桌面壳把横幅渲染进 open shadow root 后找不到——现在顶层落空时递归深入 shadowRoot 搜索（src 带 8788/freepi 的 iframe 只有横幅，不会误伤）；② `pollUsers()` 的同源→反代降级挂在 `.catch` 上，而同源路由没注册时返回 401 是正常响应不是 reject，兜底永远不触发——改成任何 `!r.ok` 都降级反代直连；③ active 轮询 30s → 3s，清令牌后横幅几秒内重载回登录页，不用等半分钟。
+
+"Fix for the 'add user' flow silently stalling: clear-active actually succeeded (sessions.json emptied, token backed up to the pool) but the banner iframe was never reloaded — the log showed zero GET /dsh/frame while the stale iframe's 3s beats kept hitting the tombstone. Three stacked defects fixed in client.js: bannerIframes() now recurses into open shadow roots when the top-level selector finds nothing (the new desktop shell renders the banner inside a shadow root); pollUsers() falls back to the proxy on any !r.ok (a 401 from an unregistered same-origin route is a normal response, so the old .catch fallback never fired); and the active poll interval is 30s → 3s so the banner reloads to the login page within seconds of clearing.
+
+---
+
+## 0.4.28 — 2026-12-31
+
+### 修复 · Fixed
+
+**桌面端「导入用户池」点了没反应。** 导入按钮用 `window.prompt()` 取粘贴码，而 Electron 渲染进程从设计上不支持 `prompt()`（永远返回 null 只打一条告警），点按钮直接命中 `if (!code) return` 静默返回——没有任何提示。改成面板内联输入框：点「导入用户池」展开 textarea（Esc 可关闭），「取消 / 确认导入」两键；确认导入仍走同源 `/freepi-lan/users/import`，失败降级反代 `/__fp-users/import`。顺带补了导出的反代兜底：同源导出路由个别实例没注册（实测 401），现在 `!r.ok` 也退到反代直连（该兜底逻辑导入侧本来就有）。
+
+"Desktop 'Import user pool' button did nothing: the prompt() dialog is unsupported in Electron renderers (always returns null with a warning), so the click silently hit 'if (!code) return'. Replaced with an inline textarea that expands on click (Esc to dismiss) plus Cancel/Confirm buttons; confirm still posts to the same-origin import route and falls back to the proxy. Also added the missing proxy fallback to the export path (the import path already had one).
+
+---
+
 ## 0.4.27 — 2026-12-30
 
 ### 修复 · Fixed

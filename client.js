@@ -223,10 +223,23 @@ window.__ModuleLoader__.load({
 
     // ── 多用户（v0.4.0）：活动用户变化时重载横幅，让它换用新令牌 ──────────
 
-    /** 横幅 iframe：官方容器是 #freepi-bar 或 [data-freepi-dock]。 */
+    /** 横幅 iframe：官方容器是 #freepi-bar 或 [data-freepi-dock]。
+     *  v0.4.29：新版桌面壳会把横幅渲染进 open shadow root，顶层 querySelectorAll
+     *  看不见里面的 iframe——表现是「新增用户」清了会话但横幅永远不重载，旧 iframe
+     *  拿着已清空的令牌继续心跳（被墓碑拦下）。顶层选择器落空时深入 shadowRoot 递归搜：
+     *  src 带 8788/freepi 的 iframe 只有横幅一个，不会误伤。 */
     function bannerIframes() {
+      const pat = /8788|freepi/i
       const holders = document.querySelectorAll("#freepi-bar iframe, [data-freepi-dock] iframe")
-      return [...holders].filter((f) => f.src && /8788|freepi/i.test(f.src))
+      const top = [...holders].filter((f) => f.src && pat.test(f.src))
+      if (top.length) return top
+      const out = []
+      const walk = (root) => {
+        for (const f of root.querySelectorAll("iframe")) if (f.src && pat.test(f.src)) out.push(f)
+        for (const el of root.querySelectorAll("*")) if (el.shadowRoot) walk(el.shadowRoot)
+      }
+      walk(document)
+      return out
     }
 
     let lastActive = null
@@ -243,8 +256,12 @@ window.__ModuleLoader__.load({
         // 活动用户变化检测从来没生效过，「新增用户」清空会话后横幅不重载，
         // 旧横幅拿着旧令牌继续心跳，几秒内把会话重新认领回来（表现就是
         // 「点了没反应」）。改同源优先，失败才降级反代直连。
-        const r = await fetch(USERS_API, { cache: "no-store" })
-          .catch(() => fetch(PROXY_BASE + '/__fp-users', { cache: "no-store" }))
+        // v0.4.29：同源路由没注册时返回 401/403/404——那不是 reject，
+        // .catch 兜底永远不触发，active 变化检测一直是瞎的。改成任何 !r.ok
+        // 都降级反代直连；且 active 轮询提到 3 秒（原 30 秒），「新增用户」
+        // 清空会话后横幅几秒内就重载回登录页，不用等半分钟。
+        let r = await fetch(USERS_API, { cache: "no-store" })
+        if (!r.ok) r = await fetch(PROXY_BASE + '/__fp-users', { cache: "no-store" })
         if (!r.ok) return
         const d = await r.json()
         const active = d.active ?? null
@@ -275,6 +292,11 @@ window.__ModuleLoader__.load({
       // v0.4.8：成功/失败分开——原来成功提示也走 err 槽（琥珀色），
       // 用户分不清「执行了」还是「失败了」。成功绿色、失败琥珀色。
       const [ok, setOk] = react.useState("")
+      // v0.4.28：导入改面板内联输入框。原来用 window.prompt() 取码，而 Electron
+      // 渲染进程从设计上不支持 prompt（永远返回 null 并打一条告警），桌面端点
+      // 「导入用户池」就直接命中 `if (!code) return`，静默返回——表现就是点了没反应。
+      const [importOpen, setImportOpen] = react.useState(false)
+      const [importText, setImportText] = react.useState("")
       const load = react.useCallback(() => {
         setErr("")
         setOk("")
@@ -438,7 +460,8 @@ window.__ModuleLoader__.load({
           onClick: async () => {
             setBusy(true)
             try {
-              const r = await fetch("/freepi-lan/users/export", { cache: "no-store" })
+              // v0.4.28：同源导出路由个别实例没注册上（实测返回 401），退到反代直连。
+              let r = await fetch("/freepi-lan/users/export", { cache: "no-store" })
               if (!r.ok) {
                 r = await fetch(PROXY_BASE + "/__fp-users/export", { cache: "no-store" })
               }
@@ -456,29 +479,72 @@ window.__ModuleLoader__.load({
             borderRadius: 8, padding: "6px 0", cursor: busy ? "default" : "pointer",
           },
         }, "导出用户池到剪贴板"),
-        react.createElement("button", {
-          onClick: async () => {
-            const code = prompt("粘贴导出的用户池码（JSON）")
-            if (!code) return
-            setBusy(true)
-            try {
-              let r = await post("/freepi-lan/users/import", { code })
-              if (r?.ok === false) {
-                r = await post(PROXY_BASE + "/__fp-users/import", { code })
-              }
-              if (r?.ok === false) throw new Error((r && r.error) || "导入失败")
-              setOk("已导入 " + (r.count ?? 0) + " 个账号：" + (r.handles || []).join("、"))
-              await load()
-            } catch (e) { setErr(String((e && e.message) || e)) }
-            setBusy(false)
-          },
-          disabled: busy,
-          style: {
-            marginTop: 8, width: "100%",
-            border: "1px solid #b26a00", background: "transparent", color: "#b26a00",
-            borderRadius: 8, padding: "6px 0", cursor: busy ? "default" : "pointer",
-          },
-        }, "导入用户池（粘贴码）"))
+        // v0.4.28：导入改成面板内联输入框，默认收起、点一下展开。
+        // window.prompt() 在 Electron 渲染进程里被设计性移除（永远返回 null 且只打一条
+        // 告警），原来桌面端点「导入用户池」直接命中 `if (!code) return` 静默返回，
+        // 看起来完全没反应。
+        importOpen
+          ? react.createElement("div", { style: { marginTop: 8 } },
+              react.createElement("textarea", {
+                value: importText,
+                onChange: (e) => setImportText(e.target.value),
+                placeholder: "粘贴导出的用户池码（以 { 开头的一整段 JSON）",
+                rows: 3,
+                spellCheck: false,
+                autoFocus: true,
+                disabled: busy,
+                style: {
+                  width: "100%", boxSizing: "border-box", resize: "vertical",
+                  fontFamily: "ui-monospace,Consolas,monospace", fontSize: 11,
+                  padding: "6px 8px", borderRadius: 8,
+                  border: "1px solid var(--dsw-alias-border-tertiary,#e5e8ee)",
+                },
+                onKeyDown: (e) => {
+                  if (e.key === "Escape") { setImportOpen(false); setImportText("") }
+                },
+              }),
+              react.createElement("div", { style: { display: "flex", gap: 6, marginTop: 6 } },
+                react.createElement("button", {
+                  onClick: () => { setImportOpen(false); setImportText("") },
+                  disabled: busy,
+                  style: {
+                    flex: 1, border: "1px solid var(--dsw-alias-border-tertiary,#e5e8ee)",
+                    background: "transparent", color: "#666", borderRadius: 8,
+                    padding: "6px 0", cursor: busy ? "default" : "pointer",
+                  },
+                }, "取消"),
+                react.createElement("button", {
+                  onClick: async () => {
+                    const code = (importText || "").trim()
+                    if (!code) { setErr("请先粘贴用户池码"); return }
+                    setBusy(true); setErr(""); setOk("")
+                    try {
+                      let r = await post("/freepi-lan/users/import", { code })
+                      if (r?.ok === false) {
+                        r = await post(PROXY_BASE + "/__fp-users/import", { code })
+                      }
+                      if (r?.ok === false) throw new Error((r && r.error) || "导入失败")
+                      setImportOpen(false); setImportText("")
+                      setOk("已导入 " + (r.count ?? 0) + " 个账号：" + (r.handles || []).join("、"))
+                      await load()
+                    } catch (e) { setErr(String((e && e.message) || e)) }
+                    setBusy(false)
+                  },
+                  disabled: busy,
+                  style: {
+                    flex: 1, border: "1px solid #b26a00", background: "#b26a00", color: "#fff",
+                    borderRadius: 8, padding: "6px 0", cursor: busy ? "default" : "pointer", fontWeight: 600,
+                  },
+                }, busy ? "导入中…" : "确认导入")))
+          : react.createElement("button", {
+              onClick: () => { setErr(""); setOk(""); setImportOpen(true) },
+              disabled: busy,
+              style: {
+                marginTop: 8, width: "100%",
+                border: "1px solid #b26a00", background: "transparent", color: "#b26a00",
+                borderRadius: 8, padding: "6px 0", cursor: busy ? "default" : "pointer",
+              },
+            }, "导入用户池（粘贴码）"))
     }
 
     // ── 副作用全部隔离：任何一处失败都不影响插件加载与设置注册 ──────────
@@ -511,7 +577,9 @@ window.__ModuleLoader__.load({
       window.addEventListener("message", onMessage);
       applyRemembered();
       pollUsers()
-      setInterval(pollUsers, 30000)
+      // v0.4.29：30s → 3s。新增用户/切换后 active 变化要几秒内反映到横幅；
+      // 这只是本地 GET 轮询，频率无压力。
+      setInterval(pollUsers, 3000)
     } catch (e) { /* 副作用失败不影响插件加载 */ }
 
     return module.exports;
