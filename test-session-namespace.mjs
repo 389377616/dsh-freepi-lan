@@ -1,4 +1,5 @@
-// 会话命名空间按账号隔离的离线集成测试（v0.4.31）。
+// 会话命名空间按账号隔离的离线集成测试（v0.4.31；v0.4.33 增加错位条目纠偏与
+// remember 换令牌不继承旧 handle 两个回归场景）。
 // 起一个假上游记录收到的 x-session-id / authorization，再起多个被测反代
 // （真实 freepi-proxy.mjs，各自独立的 sessions 存储指向不同账号），
 // 断言：同一 x-session-id 在不同账号下到达上游时已被加上不同前缀。
@@ -12,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const UP_PORT = 18793
-const PORTS = { alice: 18794, bob: 18795, plain: 18796, nohandle: 18797, weird: 18798 }
+const PORTS = { alice: 18794, bob: 18795, plain: 18796, nohandle: 18797, weird: 18798, mixed: 18799, remguard: 18800 }
 
 // ---------- 假上游：记录 /v1/ 请求的会话头与令牌 ----------
 const seen = []
@@ -44,6 +45,16 @@ const storeBob = store('bob', 'tokBbbbb', 'bob')
 const storePlain = store('plain', 'tokPlain', 'plain')
 const storeNoHandle = store('nohandle', 'tok-XYZ_123.456', '')
 const storeWeird = store('weird', 'tokWeird', 'Weird 名字<>:!')
+// v0.4.33 错位条目：令牌是 bob 的，handle 却是旧的 alice（切号瞬间中间态）
+const storeMixed = store('mixed', 'tokBbbbb', 'alice')
+// v0.4.33 remember 守卫：初始令牌 tokOld11111 + handle oldie，随后换新令牌
+const storeRemguard = store('remguard', 'tokOld11111', 'oldie')
+// 错位条目反代专用的用户池：tokBbbbb → bob（池条目 handle 与令牌必然同账号）
+const usersMixed = join(HERE, '.tmp-test-users-mixed.json')
+writeFileSync(usersMixed, JSON.stringify({ threshold: 10, users: { bob: { installId: 'inst-mixed', token: 'tokBbbbb', handle: 'bob', at: 1 } } }))
+// remember 守卫反代专用空池（保证 tokNew22222 查不到池条目，走令牌兜底）
+const usersRemguard = join(HERE, '.tmp-test-users-remguard.json')
+writeFileSync(usersRemguard, JSON.stringify({ threshold: 10, users: {} }))
 
 // ---------- 被测反代 ----------
 const baseEnv = {
@@ -77,6 +88,8 @@ proxies.push(await startProxy('bob', PORTS.bob, storeBob))
 proxies.push(await startProxy('plain', PORTS.plain, storePlain))
 proxies.push(await startProxy('nohandle', PORTS.nohandle, storeNoHandle))
 proxies.push(await startProxy('weird', PORTS.weird, storeWeird, { FREEPI_SESSION_PER_ACCOUNT: '0' }))
+proxies.push(await startProxy('mixed', PORTS.mixed, storeMixed, { FREEPI_USERS_STORE: usersMixed }))
+proxies.push(await startProxy('remguard', PORTS.remguard, storeRemguard, { FREEPI_USERS_STORE: usersRemguard }))
 
 // ---------- 测试工具 ----------
 let pass = 0
@@ -153,6 +166,31 @@ const h = await new Promise((resolve, reject) => {
   req.end(JSON.stringify({ install_id: 'inst-alice' }))
 })
 check('H 非 /v1/ 不改写', h === 200, `status=${h}`)
+
+// I：v0.4.33 错位条目纠偏——会话条目 { token: bob的, handle: alice }，池里
+// tokBbbbb → bob。前缀必须按令牌反查池条目用 bob，而不是错位的 alice。
+await call(PORTS.mixed, { sid: 'sess-1' })
+r = shift()
+check('I1 错位条目前缀按池纠偏', r?.sid === 'bob:sess-1', `sid=${r?.sid}`)
+check('I2 错位条目令牌换发', r?.auth === 'Bearer tokBbbbb', `auth=${r?.auth}`)
+
+// J：v0.4.33 remember 守卫——换令牌的 beat 不带 handle 时不得继承旧 handle。
+// 先用新令牌打一拍（体里无 handle），再发 /v1/：前缀必须是新令牌兜底，
+// 而不是旧条目的 oldie。
+const j = await new Promise((resolve, reject) => {
+  const req = http.request(
+    { host: '127.0.0.1', port: PORTS.remguard, path: '/dsh/frame/beat', method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer tokNew22222' } },
+    (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)) },
+  )
+  req.on('error', reject)
+  req.end(JSON.stringify({ install_id: 'inst-remguard' }))
+})
+check('J1 换令牌 beat 受理', j === 200, `status=${j}`)
+await call(PORTS.remguard, { sid: 'sess-9' })
+r = shift()
+check('J2 换令牌不继承旧 handle', r?.sid === 'tokNew22222:sess-9', `sid=${r?.sid}`)
+check('J3 换令牌后鉴权为新令牌', r?.auth === 'Bearer tokNew22222', `auth=${r?.auth}`)
 
 // ---------- 收尾 ----------
 for (const p of proxies) p.kill()

@@ -195,7 +195,12 @@ function remember(installId, token, handle) {
   const prior = sessions[installId] || {}
   const changed = !(prior.token === token && (handle === undefined || prior.handle === handle))
   if (changed) {
-    sessions[installId] = { token, handle: handle ?? prior.handle, at: Date.now() }
+    // v0.4.33：令牌变了就绝不继承旧 handle。切号瞬间旧横幅的 beat/claim 带着
+    // 新令牌上来而请求体没带 handle 时，`handle ?? prior.handle` 会把旧账号的
+    // handle 拼给新令牌（{ token: 新, handle: 旧 }），/v1/ 前缀随之指向旧账号
+    // 的会话命名空间而鉴权却是新账号——上游报「belongs to another Freepi
+    // account」。缺失时交回 /v1/ 前缀的令牌兜底（与鉴权天然同源）。
+    sessions[installId] = { token, handle: handle ?? (prior.token === token ? prior.handle : undefined), at: Date.now() }
     save()
     if (logOn) console.log(new Date().toISOString(), 'session saved', installId.slice(0, 8))
     reconcilePool(installId, token, handle) // 新账号登录 → 登记进多用户池
@@ -830,7 +835,16 @@ const server = http.createServer(async (req, res) => {
     const sid = headers['x-session-id']
     if (typeof sid === 'string' && sid && !sid.includes(':')) {
       const act = sessions[activeInstallId()]
-      const handle = String(act?.handle || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 32)
+      // v0.4.33：handle 以令牌为准。活动条目的 handle 若与令牌不同源（切换瞬间
+      // 的中间态），前缀会指向旧账号的命名空间而鉴权却是新账号——上游正好报
+      // 「belongs to another Freepi account」。用户池以 handle 为键、令牌为账号
+      // 令牌，二者必然同账号：按活动令牌反查池条目纠偏，查不到再退回令牌前 12 位。
+      let rawHandle = String(act?.handle || '')
+      if (act?.token) {
+        const poolHit = Object.values(pool.users).find((u) => u?.token === act.token && u?.handle)
+        if (poolHit) rawHandle = poolHit.handle
+      }
+      const handle = rawHandle.replace(/[^A-Za-z0-9._-]/g, '').slice(0, 32)
       const token = String(act?.token || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 12)
       if (handle || token) headers['x-session-id'] = `${handle || token}:${sid}`
     }

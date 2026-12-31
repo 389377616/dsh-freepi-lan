@@ -1,5 +1,15 @@
 ---
 
+## 0.4.33 — 2026-12-31
+
+### 修复 · Fixed
+
+**多用户切换后「This conversation belongs to another Freepi account」复发——切号瞬间的 handle/令牌错位让 0.4.31 的会话命名空间指错账号。** Android 实测时间线：22:39:26 切到 389377616 → 22:39:44 模型调用被上游以「对话属于另一个账号」拒答；22:39:58 切到 dba1796 → 正常；22:40:27 切回 → 再次被拒；状态稳定后同一流程完全复现不了。根因是活动会话条目的 `handle` 与 `token` 可能短暂不同源：`remember()` 处理横幅重载后的 beat/claim 时，若请求体没带 handle，`handle ?? prior.handle` 会把**旧账号的 handle** 保留给**新令牌**（`{ token: 新, handle: 旧 }`）；随后 `/v1/` 会话前缀用这个错位 handle 拼出 `<旧账号>:<会话id>`（该命名空间上游已绑旧账号），而 Authorization 却换成了新账号令牌——绑定校验正好撞上，于是「切 A 报错、切 B 正常」交替出现，状态沉淀后自愈。两层修复：**① remember() 继承守卫**——改为 `handle ?? (prior.token === token ? prior.handle : undefined)`，令牌变了绝不继承旧 handle，缺失时由 /v1/ 前缀退回令牌前 12 位（与鉴权天然同源）；**② 前缀令牌纠偏**——拼前缀前先按活动令牌反查用户池（池条目以 handle 为键、令牌为账号令牌，二者必然同账号），查到即用池里的 handle，从根上保证「前缀账号 ≡ 鉴权账号」。离线回归：test-session-namespace 8 项 + test-failover 23 项 + test-version-gate 10 项 + test-notice-heal 11 项全过。
+
+"Recurrence of the 'This conversation belongs to another Freepi account' refusal after account switches: a transient handle/token desync pointed 0.4.31's session namespace at the wrong account. Android field timeline: switch to 389377616 at 22:39:26 → model call refused at 22:39:44; switch to dba1796 → fine; switch back → refused again; unrepeatable once state settled. Root cause: a session entry's handle and token can briefly disagree — remember() handling a post-reload banner beat/claim that carries the NEW token without a handle in the body keeps the OLD account's handle via `handle ?? prior.handle` ({ token: new, handle: old }); the /v1/ prefix then builds `<old-account>:<session-id>` (already bound upstream to the old account) while Authorization carries the new account's token — the binding check fires, producing the alternating fail/ok pattern until the state settles. Two-layer fix: (1) remember() inheritance guard — `handle ?? (prior.token === token ? prior.handle : undefined)`, a changed token never inherits the old handle, and the missing-handle case falls back to the /v1/ token-prefix (same origin as auth by construction); (2) prefix token reconciliation — before building the prefix the active token is looked up in the user pool (pool entries are keyed by handle and hold that account's token, so the pair always agrees) and the pool handle wins, guaranteeing prefix account ≡ auth account. Offline regression: test-session-namespace 8 + test-failover 23 + test-version-gate 10 + test-notice-heal 11, all passing.
+
+---
+
 ## 0.4.32 — 2026-12-31
 
 ### 修复 · Fixed
