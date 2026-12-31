@@ -60,6 +60,9 @@ const env = {
   FREEPI_VERSION_GATE_FILE: GATE_FILE,
   FREEPI_PROXY_RETRY_MS: '50',
   FREEPI_PROXY_LOG: '0',
+  // 固定自报 0.6.45（env > 默认值；0.4.30 起默认值已追平 0.6.49，
+  // 不固定的话 B 场景的启动日志断言会随默认值漂移）
+  FREEPI_CLIENT_VERSION: '0.6.45',
 }
 const proxy = spawn(process.execPath, [join(HERE, 'freepi-proxy.mjs')], { env, stdio: ['ignore', 'pipe', 'pipe'] })
 let proxyOut = ''

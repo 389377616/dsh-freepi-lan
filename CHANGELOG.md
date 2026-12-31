@@ -1,5 +1,15 @@
 ---
 
+## 0.4.30 — 2026-12-31
+
+### 修复 · Fixed
+
+**「200 内嵌公告」自愈 + 默认版本追平 0.6.49。** 2026-12-31 实测上游把版本风控从 426 降级成「正常 200 + 在模型输出尾部塞 Note from Freepi / paused until ads / out of date 公告」——0.4.27 的 426 自愈永远不触发。现在反代对 `/v1/` 响应（200 透传与 409 非满载透传分支）挂被动公告扫描器：只旁观 `data` 事件、只扫前 64KB、不碰流式管道；命中公告 → 查 npm 上 free-pi-cli 最新版（10 分钟缓存）→ 确实高于当前版本才走同一套 gate 自愈（持久化 `version-gate.json`，后续请求全部换新版本头）。当前这条被污染的响应原样放行（流式无法撤回），自愈只保证之后的请求干净。60 秒节流防「每响应都查 npm / 刷日志」；`FREEPI_NOTICE_HEAL=0` 关闭；`FREEPI_NPM_LATEST_URL` 可指向测试假源。离线集成 `test-notice-heal.mjs` 11 项全过（公告 200 放行 + gate 落盘 + 下一请求干净、重启恢复、npm 回落不倒退、开关对照、非满载 409 透传回归）；既有 `test-version-gate.mjs` 10 项（改用固定 `FREEPI_CLIENT_VERSION` 使断言不随默认值漂移）、`test-failover.mjs` 23 项回归全过。`DEFAULT_CLIENT_VERSION` 0.6.45 → 0.6.49（2026-12-31 npm 最新），新装不再吃一次公告才自愈。实现注记：扫描器声明必须在 409 转移分支之前——该分支会提前 return，声明放后面会让回调引用踩 TDZ 直接崩进程（E 场景回归覆盖）。
+
+"Self-heal for the new-style enforcement: upstream now injects an out-of-date/paused notice into an otherwise-200 model response instead of returning 426, so the old heal never fired. The proxy passively scans /v1/ responses (200 passthrough and non-capacity-409 passthrough) for the notice — a side-band data listener, first 64KB, never touching the stream — and on a hit checks the latest free-pi-cli on npm (10-min cache), persisting the gate only if it is actually higher; the polluted response passes through untouched (streaming cannot be recalled) and every later request uses the healed version. 60s throttle, FREEPI_NOTICE_HEAL=0 to disable, FREEPI_NPM_LATEST_URL overridable for tests; offline suite test-notice-heal.mjs 11/11. DEFAULT_CLIENT_VERSION bumped 0.6.45 → 0.6.49 so fresh installs don't eat one notice first. Implementation note: the scanner must be declared before the 409 failover branch — that branch returns early, and a later declaration would TDZ-crash the process from its own callbacks (covered by suite case E).
+
+---
+
 ## 0.4.29 — 2026-12-31
 
 ### 修复 · Fixed

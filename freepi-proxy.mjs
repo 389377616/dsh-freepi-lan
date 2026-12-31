@@ -30,7 +30,9 @@ const QUIET_PATHS = new Set(['/dsh/frame/beat', '/dsh/frame/claim', '/me/stats']
 // v0.4.27：门槛自愈——上游已三次抬版本（0.6.28→0.6.42→0.6.45），每次都要改码发版。
 // 现在收到 426 就从错误体解析「required minimum (X)」→ 持久化 version-gate.json →
 // 立即换新版本重发；重启后从文件恢复。优先级：门槛文件 > FREEPI_CLIENT_VERSION > 默认值。
-const DEFAULT_CLIENT_VERSION = process.env.FREEPI_CLIENT_VERSION || '0.6.45'
+// v0.4.30：默认值追平 2026-12-31 的 npm 最新版 0.6.49；再往后涨靠 426 自愈 +
+// 「200 内嵌公告」自愈（见 OUTDATED_RE），不用再改码。
+const DEFAULT_CLIENT_VERSION = process.env.FREEPI_CLIENT_VERSION || '0.6.49'
 const GATE_FILE = process.env.FREEPI_VERSION_GATE_FILE || fileURLToPath(new URL('./version-gate.json', import.meta.url))
 const semverGt = (a, b) => {
   const pa = String(a).split('.').map((n) => parseInt(n, 10) || 0)
@@ -57,6 +59,90 @@ const parseGate = (bodyText) => {
     if (!best || semverGt(v[1], best)) best = v[1]
   }
   return best
+}
+
+// v0.4.30：200 响应内的「过期/暂停」公告自愈。上游把版本风控从 426 降级成
+// 「正常 200 + 在模型输出里塞一段 Note from Freepi / paused until ads / out of
+// date 公告」（2026-12-31 实测），426 自愈永远不触发。这里对 /v1/ 的 200 模型
+// 响应做旁路扫描：命中公告 → 查 npm 上 free-pi-cli 最新版 → 高于当前版本就走
+// 同一套 gate 自愈（持久化 + 后续请求换新版本头）。当前这条已被污染的响应原样
+// 放行（流式无法撤回），自愈只保证之后的请求干净。
+// FREEPI_NOTICE_HEAL=0 关闭；FREEPI_NPM_LATEST_URL 可指向测试假源。
+const OUTDATED_RE = /out of date|paused until ads|note from freepi|abusing the service/i
+const NOTICE_HEAL = process.env.FREEPI_NOTICE_HEAL !== '0'
+const NPM_LATEST_URL = process.env.FREEPI_NPM_LATEST_URL || 'https://registry.npmjs.org/free-pi-cli/latest'
+const NPM_CACHE_TTL = 600_000
+let npmCache = { at: 0, ver: null }
+let npmInflight = null
+async function fetchNpmLatest() {
+  if (Date.now() - npmCache.at < NPM_CACHE_TTL && npmCache.ver) return npmCache.ver
+  if (npmInflight) return npmInflight
+  npmInflight = new Promise((resolve) => {
+    const u = new URL(NPM_LATEST_URL)
+    const transport = u.protocol === 'http:' ? http : https
+    const req = transport.request(
+      {
+        host: u.hostname,
+        port: u.port || (u.protocol === 'http:' ? 80 : 443),
+        path: u.pathname + u.search,
+        method: 'GET',
+        headers: { accept: 'application/json', 'user-agent': 'dsh-freepi-lan-proxy' },
+        timeout: 8000,
+      },
+      (res) => {
+        const parts = []
+        res.on('data', (c) => parts.push(c))
+        res.on('end', () => {
+          try {
+            const j = JSON.parse(Buffer.concat(parts).toString('utf8'))
+            const ver = String(j?.['dist-tags']?.latest ?? j?.version ?? '')
+            npmCache = { at: Date.now(), ver: /^\d+\.\d+\.\d+$/.test(ver) ? ver : null }
+          } catch { npmCache = { at: Date.now(), ver: npmCache.ver } }
+          resolve(npmCache.ver)
+        })
+      },
+    )
+    req.on('timeout', () => { req.destroy(); npmCache = { at: Date.now(), ver: npmCache.ver }; resolve(npmCache.ver) })
+    req.on('error', () => { npmCache = { at: Date.now(), ver: npmCache.ver }; resolve(npmCache.ver) })
+    req.end()
+  })
+  const v = await npmInflight
+  npmInflight = null
+  return v
+}
+/** 公告触发：向 npm 求证最新版；确实更高才提升门槛（同一套持久化与优先级）。
+ *  带节流：上游若对每个响应都插公告（如判定「非官方 CLI」的常态注入），没有节流
+ *  就是每响应一行日志 + 高频查 npm；60s 内只认真处理第一次。 */
+let lastNoticeHeal = 0
+const NOTICE_COOLDOWN = 60_000
+async function healFromNotice(req) {
+  const now = Date.now()
+  if (now - lastNoticeHeal < NOTICE_COOLDOWN) return
+  lastNoticeHeal = now
+  const latest = await fetchNpmLatest()
+  if (!latest || !semverGt(latest, CLIENT_VERSION)) {
+    if (logOn) console.log(new Date().toISOString(), '  NOTICE-SEEN', req?.method, req?.url, 'npm latest', latest || '?', '— no bump (current', CLIENT_VERSION + ')')
+    return
+  }
+  const prev = CLIENT_VERSION
+  CLIENT_VERSION = latest
+  persistGate(latest)
+  if (logOn) console.log(new Date().toISOString(), '  VERSION-GATE(npm)', req?.method, req?.url, prev, '->', latest, '(persisted via notice heal)')
+}
+/** 被动扫描器：挂在 200 响应上的 data 监听，不碰流式管道；只扫前 64KB。 */
+const noticeScanner = (req) => {
+  let seen = 0
+  let buf = Buffer.alloc(0)
+  let fired = false
+  return (chunk) => {
+    if (fired || seen > 65536) return
+    seen += chunk.length
+    buf = Buffer.concat([buf, chunk])
+    if (OUTDATED_RE.test(buf.toString('utf8'))) {
+      fired = true
+      void healFromNotice(req)
+    }
+  }
 }
 const CSP = "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src https: data:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors http: https: dsh-app:"
 
@@ -784,6 +870,14 @@ const server = http.createServer(async (req, res) => {
 
         const upStatus = up.statusCode || 502
 
+        // v0.4.30：/v1/ 请求挂公告扫描器（200 直接透传 + 409 非满载透传分支）。
+        // 流式响应无法撤回，自愈只对「之后」的请求生效——这条被污染的照常放行。
+        // 注意必须声明在 409 分支之前：该分支会提前 return，声明放后面会让
+        // 回调里的 scan 引用踩 TDZ（ReferenceError 直接崩进程）。
+        const scan = NOTICE_HEAL && url.pathname.startsWith('/v1/')
+          ? noticeScanner(req)
+          : null
+
         // 网关抖动：读掉这次错误响应体，等一下整包重发
         if ((upStatus === 502 || upStatus === 503) && attempt < RETRY_MAX) {
           up.resume()
@@ -814,6 +908,7 @@ const server = http.createServer(async (req, res) => {
             } catch { /* 非 JSON：不视为满载 */ }
             if (code !== 'model_at_capacity' || !modelInfo) {
               // 非满载 409：缓冲体原样透传，行为与旧版一致
+              if (scan) scan(Buffer.concat(parts))
               res.writeHead(upStatus, copy)
               res.end(Buffer.concat(parts))
               resolve()
@@ -887,6 +982,8 @@ const server = http.createServer(async (req, res) => {
         if (!isFrameHtml) {
           // v0.4.26：满载转移成功时标注实际作答的模型（响应头仅排障可见）
           if (modelInfo && modelInfo.model !== originalModel) copy['x-freepi-failover'] = modelInfo.model
+          // v0.4.30：200 透传路径挂公告扫描（不碰管道，只旁观 data 事件）
+          if (scan) up.on('data', scan)
           res.writeHead(upStatus, copy)
           up.pipe(res)
           up.on('error', () => { if (!res.writableEnded) res.destroy() })
