@@ -43,27 +43,6 @@ dsh-freepi-lan
 
 装完**重启引擎**。
 
-### 手动装（离线 / 源码目录）
-
-npm 渠道走不通时，把整个源码目录放到任意位置，然后：
-
-```bash
-node install.mjs --dir ~/.dsh/profiles/web
-```
-
-装完**重启引擎**。
-
-常用参数：
-
-| 命令 | 作用 |
-|---|---|
-| `node install.mjs --check` | 只体检，不改任何文件 |
-| `node install.mjs --profile web` | 指定 profile 名（默认 web） |
-| `node install.mjs --dir /path` | 直接指定 profile 目录 |
-| `node install.mjs --uninstall` | 从 profile 摘掉 |
-
-装完**重启引擎**。
-
 ## 局域网访问
 
 **这一步最容易漏，而且做错的方式不止一种。**
@@ -142,6 +121,10 @@ FreePi 剩余 83%
   登录第二个账号就攒下两个令牌，随时切回（清空不是删除，留着备用）；
 - **低额度自动切换**：活动账号额度低于阈值（默认 10%，设置页可调）时，
   反代每 60 秒自动切到池里额度最高的账号。
+
+> v0.4.31：切号续聊不再报「This conversation belongs to another Freepi account…」。
+> 上游会把对话（x-session-id）绑在第一次使用的账号上，反代现在按账号给会话 id
+> 加前缀，各账号的对话互不串线（`FREEPI_SESSION_PER_ACCOUNT=0` 关闭）。
 
 ## 额度是怎么算的
 

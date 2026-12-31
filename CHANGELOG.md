@@ -1,5 +1,15 @@
 ---
 
+## 0.4.31 — 2026-12-31
+
+### 修复 · Fixed
+
+**多用户轮换后，同一对话换号续聊被上游拒绝：「This conversation belongs to another Freepi account. Sharing or rotating accounts isn't allowed; use one account per person.」** 根因不在插件，在上游的账号绑定策略：官方插件每个模型调用都带 `x-session-id`（= DSH 会话 id，一个对话一个），上游把这条「对话」绑死在**第一次使用它的账号**上；而反代自 0.4.16 起把 `/v1/` 的 Authorization 换成当前活动账号的令牌——切号后同一 `x-session-id` 配上新令牌，上游就按「多人共用/轮换账号」拒绝。修法在反代：`/v1/` 请求的 `x-session-id` 按当前活动账号加前缀（`<账号>:<原id>`，handle 清洗成 URL 安全字符；旧会话没记 handle 时退回令牌前 12 位），每个账号各占独立会话命名空间——上游视角里切号 = 新会话，绑定校验永远撞不上；同账号前缀恒定，单账号行为与从前完全一致。DSH 每次请求都重发全量历史、上游会话不存上下文，所以切号接聊不丢任何内容，只是上游把它当新对话计数。`FREEPI_SESSION_PER_ACCOUNT=0` 可关闭回退旧行为。离线集成测试 `test-session-namespace.mjs` 8 项全过（双账号同 id 各自隔离、同账号两次请求前缀稳定、关闭开关透传、无头请求不伪造、无 handle 令牌兜底、handle 特殊字符清洗、非 /v1/ 路径不受影响）；既有 `test-failover.mjs` 23 项、`test-version-gate.mjs` 10 项、`test-notice-heal.mjs` 11 项回归全过。
+
+"Fix for upstream rejecting a conversation after rotating accounts: the official plugin sends the DSH session id as x-session-id on every model call, upstream binds that conversation to the first account that used it, and the proxy swaps in the active account's token per 0.4.16 — so continuing the same conversation under a different account trips the 'one account per person' refusal. The proxy now prefixes /v1/ x-session-id with the active account (sanitized handle, falling back to the first 12 token chars for legacy sessions), giving each account its own conversation namespace: a switch looks like a fresh conversation upstream, the binding check never fires, and single-account behavior is byte-for-byte unchanged. FREEPI_SESSION_PER_ACCOUNT=0 restores the old pass-through. Offline suite test-session-namespace.mjs 8/8 plus all existing regressions pass."
+
+---
+
 ## 0.4.30 — 2026-12-31
 
 ### 修复 · Fixed

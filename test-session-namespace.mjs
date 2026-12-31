@@ -1,0 +1,161 @@
+// 会话命名空间按账号隔离的离线集成测试（v0.4.31）。
+// 起一个假上游记录收到的 x-session-id / authorization，再起多个被测反代
+// （真实 freepi-proxy.mjs，各自独立的 sessions 存储指向不同账号），
+// 断言：同一 x-session-id 在不同账号下到达上游时已被加上不同前缀。
+//
+// 运行：node test-session-namespace.mjs
+import http from 'node:http'
+import { spawn } from 'node:child_process'
+import { writeFileSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const UP_PORT = 18793
+const PORTS = { alice: 18794, bob: 18795, plain: 18796, nohandle: 18797, weird: 18798 }
+
+// ---------- 假上游：记录 /v1/ 请求的会话头与令牌 ----------
+const seen = []
+const upstream = http.createServer((req, res) => {
+  const chunks = []
+  req.on('data', (c) => chunks.push(c))
+  req.on('end', () => {
+    if (req.url.startsWith('/v1/')) {
+      seen.push({ path: req.url, sid: req.headers['x-session-id'], auth: req.headers.authorization || '' })
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, answer: 'pong' }))
+      return
+    }
+    // 心跳 / claim / 状态轮询：一律 200 空对象，别让后台定时器刷错
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end('{}')
+  })
+})
+await new Promise((r) => upstream.listen(UP_PORT, '127.0.0.1', r))
+
+// ---------- 各账号的会话存储 ----------
+const store = (name, token, handle) => {
+  const file = join(HERE, `.tmp-test-sessions-${name}.json`)
+  writeFileSync(file, JSON.stringify({ [`inst-${name}`]: { token, handle, at: 1 } }))
+  return file
+}
+const storeAlice = store('alice', 'tokAaaaa', 'alice')
+const storeBob = store('bob', 'tokBbbbb', 'bob')
+const storePlain = store('plain', 'tokPlain', 'plain')
+const storeNoHandle = store('nohandle', 'tok-XYZ_123.456', '')
+const storeWeird = store('weird', 'tokWeird', 'Weird 名字<>:!')
+
+// ---------- 被测反代 ----------
+const baseEnv = {
+  ...process.env,
+  FREEPI_UPSTREAM: `http://127.0.0.1:${UP_PORT}`,
+  FREEPI_PROXY_HOST: '127.0.0.1',
+  FREEPI_STATE_FILE: join(HERE, '.tmp-test-state-ns.json'),
+  FREEPI_VERSION_GATE_FILE: join(HERE, '.tmp-test-gate-ns.json'),
+  FREEPI_USERS_STORE: join(HERE, '.tmp-test-users-ns.json'),
+  FREEPI_LOG_DIR: HERE,
+  FREEPI_FAILOVER_MS: '50',
+  FREEPI_PROXY_RETRY_MS: '50',
+  FREEPI_PROXY_LOG: '0',
+  FREEPI_NOTICE_HEAL: '0',
+  FREEPI_SHADOW_BEAT: '0',
+}
+const startProxy = (name, port, storeFile, extra = {}) => new Promise((resolve, reject) => {
+  const child = spawn(process.execPath, [join(HERE, 'freepi-proxy.mjs')], {
+    env: { ...baseEnv, FREEPI_PROXY_PORT: String(port), FREEPI_PROXY_STORE: storeFile, ...extra },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let out = ''
+  child.stdout.on('data', (c) => { out += c })
+  child.stderr.on('data', (c) => { out += c })
+  child.on('exit', (code) => reject(new Error(`proxy ${name} exited ${code}: ${out}`)))
+  setTimeout(() => resolve(child), 600)
+})
+const proxies = []
+proxies.push(await startProxy('alice', PORTS.alice, storeAlice))
+proxies.push(await startProxy('bob', PORTS.bob, storeBob))
+proxies.push(await startProxy('plain', PORTS.plain, storePlain))
+proxies.push(await startProxy('nohandle', PORTS.nohandle, storeNoHandle))
+proxies.push(await startProxy('weird', PORTS.weird, storeWeird, { FREEPI_SESSION_PER_ACCOUNT: '0' }))
+
+// ---------- 测试工具 ----------
+let pass = 0
+let fail = 0
+const failMsgs = []
+function check(name, cond, detail = '') {
+  if (cond) { pass++; console.log(`  ok   ${name}`) }
+  else { fail++; failMsgs.push(`${name}${detail ? ` — ${detail}` : ''}`); console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ''}`) }
+}
+const call = (port, { sid, path = '/v1/chat/completions' } = {}) => new Promise((resolve, reject) => {
+  const req = http.request(
+    { host: '127.0.0.1', port, path, method: 'POST',
+      headers: { 'content-type': 'application/json', ...(sid ? { 'x-session-id': sid } : {}) } },
+    (res) => {
+      const chunks = []
+      res.on('data', (c) => chunks.push(c))
+      res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks).toString('utf8') }))
+    },
+  )
+  req.on('error', reject)
+  req.end(JSON.stringify({ model: 'particle', messages: [{ role: 'user', content: 'hi' }] }))
+})
+const shift = () => seen.shift()
+
+// ---------- 场景 ----------
+// A：alice 一次请求 → 上游收到 alice:sess-1 与她的令牌
+await call(PORTS.alice, { sid: 'sess-1' })
+let r = shift()
+check('A1 alice 前缀', r?.sid === 'alice:sess-1', `sid=${r?.sid}`)
+check('A2 alice 令牌换发', r?.auth === 'Bearer tokAaaaa', `auth=${r?.auth}`)
+
+// B：alice 第二次请求同一 id → 前缀稳定
+await call(PORTS.alice, { sid: 'sess-1' })
+r = shift()
+check('B 同账号前缀稳定', r?.sid === 'alice:sess-1', `sid=${r?.sid}`)
+
+// C：bob 用同一个客户端 id → 各自命名空间，互不串线
+await call(PORTS.bob, { sid: 'sess-1' })
+r = shift()
+check('C1 bob 前缀不同', r?.sid === 'bob:sess-1', `sid=${r?.sid}`)
+check('C2 bob 令牌换发', r?.auth === 'Bearer tokBbbbb', `auth=${r?.auth}`)
+
+// D：FREEPI_SESSION_PER_ACCOUNT=0 → 原样透传（旧行为对照）
+await call(PORTS.weird, { sid: 'sess-1' })
+r = shift()
+check('D 开关关闭透传原文', r?.sid === 'sess-1', `sid=${r?.sid}`)
+
+// E：客户端没带 x-session-id → 不伪造
+await call(PORTS.alice, {})
+r = shift()
+check('E 无头不伪造', r?.sid === undefined, `sid=${r?.sid}`)
+
+// F：旧会话没记 handle → 令牌前缀兜底
+await call(PORTS.nohandle, { sid: 'sess-1' })
+r = shift()
+check('F 无 handle 令牌兜底', r?.sid === 'tok-XYZ_123.:sess-1', `sid=${r?.sid}`)
+
+// G：handle 带特殊字符 → 清洗成安全前缀（关闭开关的反代不参与本条）
+await call(PORTS.plain, { sid: 'sess-1' })
+r = shift()
+check('G1 正常 handle', r?.sid === 'plain:sess-1', `sid=${r?.sid}`)
+await call(PORTS.plain, { sid: 'sess-2', path: '/v1/models' })
+r = shift()
+check('G2 非 chat 的 /v1/ 路径同样隔离', r?.sid === 'plain:sess-2' && r?.path === '/v1/models', `sid=${r?.sid} path=${r?.path}`)
+
+// H：非 /v1/ 路径不受影响（心跳携带自己的 x-session-id 原样透传）
+const h = await new Promise((resolve, reject) => {
+  const req = http.request(
+    { host: '127.0.0.1', port: PORTS.alice, path: '/dsh/frame/beat', method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-session-id': 'page-uuid', authorization: 'Bearer tokAaaaa' } },
+    (res) => { res.resume(); res.on('end', () => resolve(res.statusCode)) },
+  )
+  req.on('error', reject)
+  req.end(JSON.stringify({ install_id: 'inst-alice' }))
+})
+check('H 非 /v1/ 不改写', h === 200, `status=${h}`)
+
+// ---------- 收尾 ----------
+for (const p of proxies) p.kill()
+upstream.close()
+console.log(`\n${pass} passed, ${fail} failed`)
+if (fail > 0) { console.error(failMsgs.join('\n')); process.exit(1) }

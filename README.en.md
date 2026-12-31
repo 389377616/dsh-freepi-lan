@@ -45,27 +45,6 @@ dsh-freepi-lan
 
 Restart the engine afterwards.
 
-### Manual (offline / source directory)
-
-If the npm channel is unreachable, drop the source directory anywhere and run:
-
-```bash
-node install.mjs --dir ~/.dsh/profiles/web
-```
-
-Restart the engine afterwards.
-
-Options:
-
-| Command | Effect |
-|---|---|
-| `node install.mjs --check` | Environment check only, changes nothing |
-| `node install.mjs --profile web` | Use a different profile name (default `web`) |
-| `node install.mjs --dir /path` | Point at a profile directory directly |
-| `node install.mjs --uninstall` | Remove from the profile |
-
-Restart the engine afterwards.
-
 ## LAN access
 
 **This is the step people miss, and there is more than one way to get it wrong.**

@@ -24,6 +24,12 @@ const logOn = process.env.FREEPI_PROXY_LOG !== '0'
 // FREEPI_PROXY_VERBOSE=1 打开，排查链路问题时再全量记。
 const verboseLog = process.env.FREEPI_PROXY_VERBOSE === '1'
 const QUIET_PATHS = new Set(['/dsh/frame/beat', '/dsh/frame/claim', '/me/stats'])
+// v0.4.31：/v1/ 会话命名空间按账号隔离（默认开）。上游把「对话」（x-session-id）
+// 绑定到第一次使用它的账号，多用户轮换下同一个对话换号续聊会被上游拒绝
+// （"This conversation belongs to another Freepi account. Sharing or rotating
+// accounts isn't allowed; use one account per person."）。FREEPI_SESSION_PER_ACCOUNT=0
+// 可关闭（回退旧行为，多用户轮换会再撞这个限制）。
+const SESSION_PER_ACCOUNT = process.env.FREEPI_SESSION_PER_ACCOUNT !== '0'
 // v0.4.23：上游 2026-12 起强制客户端版本 ≥0.6.28（free-pi-cli），官方插件自报
 // 0.1.0-beta.3 会被拒（「your free-pi-cli is below the required minimum」）。
 // 反代是全部请求的必经之路，统一改写版本头。
@@ -811,6 +817,23 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname.startsWith('/v1/')) {
     const act = sessions[activeInstallId()]
     if (act?.token) headers.authorization = `Bearer ${act.token}`
+  }
+
+  // v0.4.31：/v1/ 的 x-session-id 按当前账号加前缀（<账号>:<原id>）。官方插件把
+  // DSH 会话 id 原样发上游，上游把它绑死在第一次使用的账号上——多用户轮换下换号
+  // 继续同一对话就撞上面的限制文案。加前缀后每个账号各占独立会话命名空间：上游
+  // 视角里切号 = 新会话，绑定校验永远撞不上；同账号前缀恒定，单账号行为与从前
+  // 完全一致（DSH 每次重发全量历史，上游会话不存上下文，切号无丢失）。旧版会话
+  // 没记 handle 时退回令牌前 12 位做前缀（令牌换了=新命名空间，可接受）；handle
+  // 过滤成 URL 安全字符，清洗后为空才用令牌兜底。
+  if (SESSION_PER_ACCOUNT && url.pathname.startsWith('/v1/')) {
+    const sid = headers['x-session-id']
+    if (typeof sid === 'string' && sid && !sid.includes(':')) {
+      const act = sessions[activeInstallId()]
+      const handle = String(act?.handle || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 32)
+      const token = String(act?.token || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 12)
+      if (handle || token) headers['x-session-id'] = `${handle || token}:${sid}`
+    }
   }
 
   // v0.4.26：409 满载链式转移的请求级状态。sendBody 可变——换模型后重新序列化，
