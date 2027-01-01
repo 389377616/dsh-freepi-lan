@@ -226,6 +226,9 @@ function uninstall() {
   } catch (e) { warn(`配置清理跳过：${e.message}`) }
 
   try { rmSync(LINK, { recursive: true, force: true }); ok('已移除 node_modules 连接') } catch { /* 无 */ }
+  // v0.4.35：稳定目录副本（local-pkgs/dsh-freepi-lan）是守护的自愈设施，
+  // 卸载时一并清掉，不给 profile 留孤儿目录
+  try { rmSync(join(PROFILE_DIR, 'local-pkgs', PKG), { recursive: true, force: true }); ok('已清理稳定副本目录') } catch { /* 无 */ }
   try { rmSync(join(HERE, 'sessions.json'), { force: true }); ok('已清除本地令牌') } catch { /* 无 */ }
 
   say('')

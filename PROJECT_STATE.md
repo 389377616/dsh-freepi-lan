@@ -1,6 +1,18 @@
 # PROJECT_STATE.md — dsh-freepi-lan 当前状态
 
-## 当前状态（2026-12-31 guard 升级竞争修复）
+## 当前状态（2027-01-01 lockfile 自愈根治，待推送）
+
+> 0.4.35：修复 0.4.34 lockfile 自愈三处残留缺陷导致的 profile 级 pnpm 死锁（Android dsh-go 用户报告：卸载其它插件中途失败、此后全 profile 装卸卡死）。已本地验证，**未推送**（按 AGENTS.md 等用户确认）。
+
+- 毒形态：升级/卸载中断把 `pnpm-lock.yaml` importer 的 version 锁成 `link:node_modules/dsh-freepi-lan`（自指），headless install 读它必炸且 lockfile 不更新 → 死循环
+- 三处洞：正则不匹配 v11 两行布局（死代码）；写回 `link:${HERE}` 在条目形态下=自指值（空转）；自指来源未堵
+- 修复：新增 `lockfile-heal.mjs`（locateRecords/healDecision/applyHeal/extractTarball 纯函数）；tgz 在场写回 pnpm 成功态 `file:<tgz相对路径>`（实验 1 校准），否则复制稳定副本到 `local-pkgs/dsh-freepi-lan` 写回 `link:local-pkgs/dsh-freepi-lan`（报告现场验证过的形态）；guard 新增 maintainStableCopy（cpSync 必须 dereference:true，junction/symlink 源否则 EPERM）+ repairRegistration 恢复模式（半卸载声明缺失 → 解包 tgz 重建 `file:./local-pkgs/<pkg>`）；卸载候选期冻结自愈；exitForUninstall/install.mjs --uninstall 清理副本
+- 实验结论（本机 pnpm 11.28.5）：hoisted+file: tgz 成功态 version=`file:local-tarballs/...tgz`（非自指）；毒记录的实际行为多为「重新解析归一」而非必崩（崩不崩取决于 .modules.yaml/条目 relink 状态机，报告现场必崩）——修复不依赖崩溃形态
+- 验证：单元 15 + 端到端 7（真实 guard + 真实 pnpm 全流程）+ 既有 4 套件 65 项全过；node --check 通过
+- 改动文件：guard.mjs、lockfile-heal.mjs（新）、install.mjs、package.json（0.4.35 + files）、test-lockfile-heal.mjs（新）、test-lockfile-e2e.mjs（新）、CHANGELOG.md
+- 报告原件：D:\Desktop\freepi-lan-guard-bug报告.md（附注的 guard 僵尸边缘情况：healLockfile 路径 A 不依赖 HERE 在场，僵尸 guard 仍可治毒；未做自杀重拉，风险收敛）
+
+## 历史状态（2026-12-31 guard 升级竞争修复）
 
 > 0.4.32：修复 guard 守护进程把正常升级/卸载当破坏处理、与 pnpm 竞争重建出自指死链（ELOOP）导致插件无法升级的问题。Android web profile 现场实证，已推送。
 

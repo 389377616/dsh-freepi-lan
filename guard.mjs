@@ -7,9 +7,11 @@
 //     插件市场卸载/重装 FreePi 会重写 profile/package.json 的 bundles 和 dependencies，
 //     顺带把本插件挤掉，还可能被 pnpm 清掉 node_modules 连接。少了任何一样，
 //     下次引擎启动横幅就没了 —— 这里发现就按原样补回去。
-//  3. lockfile 自愈：旧版修复残留的自指 link: 声明在 pnpm-lock.yaml 里，headless
-//     install 先读 lockfile 照旧建自指链接 → ELOOP → lockfile 不更新，死循环。
-//     发现声明指向 node_modules 自身就改回真实目录，让升级后自动痊愈。
+//  3. lockfile 自愈：pnpm v11 hoisted profile 里 file: tgz 升级/卸载中断会把
+//     lockfile version 锁成 link:node_modules/<pkg>（自指），此后任何 headless
+//     install 都在同一处 same-path 报错死锁，牵连 profile 内所有插件装卸。
+//     发现自指/嵌套记录就把 version 改写到 node_modules 之外的稳定目录
+//     （local-pkgs/dsh-freepi-lan），让毒记录失去生长的土壤。
 //  4. 用户主动卸载识别：插件管理器卸载会写补丁层 disabled: true，
 //     一旦观察到就停止一切自愈并安静退出，把控制权还给卸载器（v0.3.9）。
 //
@@ -22,15 +24,16 @@
 // 轮转后继续往同一个 inode 写，会绕过上限 —— 所以轮转时也要重拉反代。
 import { spawn } from 'node:child_process'
 import {
-  closeSync, cpSync, existsSync, lstatSync, openSync, readFileSync,
-  realpathSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync,
+  closeSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync,
+  readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 
 import {
   GUARD_LOG, HERE, IS_WIN, PIDFILE, PROXY_LOG, PROXY_PIDFILE,
   describeEnv, profileDir, sep, toLinkSpec,
 } from './paths.mjs'
+import { applyHeal, chooseStableLocation, extractTarball, healDecision, locateRecords } from './lockfile-heal.mjs'
 import { portOpen } from './proc.mjs'
 
 const PROXY = join(HERE, 'freepi-proxy.mjs')
@@ -46,6 +49,10 @@ const PROFILE_PATCH = join(PROFILE_DIR, 'cordis.patch.yml')
 const APP_PATCH = '/etc/dsh-app/dsh-web.patch.yml'
 const LINK = join(PROFILE_DIR, 'node_modules', PKG)
 const TOMBSTONE = join(HERE, '.uninstall-requested')
+// node_modules 之外的稳定目录形态（v0.4.35）：插件真实目录的副本放在这里，
+// lockfile 的自指声明统一改写成指向它——「指向 node_modules 条目自身」的
+// 自指死链从源头消失（0.4.34 修复残留 + file: tgz 升级中断共同毒源）。
+const STABLE_DIR = join(PROFILE_DIR, 'local-pkgs', PKG)
 
 // Windows 忽略 mode；其它平台用 0600/0644 收一下权限
 const MODE_FILE = IS_WIN ? undefined : { mode: 0o644 }
@@ -149,17 +156,24 @@ function uninstallObserved() {
  * 标记，只做三件事——删 node_modules 条目（= 删本插件真实目录）、从 dependencies
  * 摘声明、（有时）从 bundles 摘注册。三者同时消失 = 用户在卸载，立即退出让位；
  * 只要真实目录还在（升级中 pnpm 只是暂时拆掉重建），就不算卸载，照常等让位窗口。
+ * v0.4.35 补充稳定目录形态（HERE = local-pkgs 副本）：卸载器不认识副本目录，
+ * 只会删 node_modules 入口 + deps 声明，所以这一形态的卸载信号 = 声明消失
+ * 且 node_modules 入口也没了（副本本体还在不算数）。
  */
 let removeCandidateSince = 0
 
 function pnpmRemoveObserved() {
-  const dirGone = (() => { try { return !existsSync(join(HERE, 'package.json')) } catch { return true } })()
-  if (!dirGone) { removeCandidateSince = 0; return false }
   let depAbsent = false
   try {
     depAbsent = !(JSON.parse(readFileSync(PROFILE_PKG, 'utf8')).dependencies || {})[PKG]
   } catch { depAbsent = false } // package.json 正被写半截，不算
+  const gone = (p) => { try { return !existsSync(p) } catch { return true } }
+  const stableForm = resolve(HERE) === resolve(STABLE_DIR)
+  const dirGone = stableForm
+    ? (depAbsent && gone(LINK))
+    : gone(join(HERE, 'package.json'))
   if (!depAbsent) { removeCandidateSince = 0; return false }
+  if (!dirGone) { removeCandidateSince = 0; return false }
   // 首次观察到只挂起，连续两个周期（≥10 秒）仍在才确认——升级中目录+声明的
   // 同时消失往往只是亚秒级窗口；即便极慢设备上误判，引擎侧 60 秒心跳也会在
   // 升级完成后重拉新 guard，不会留下反代缺位。
@@ -191,6 +205,8 @@ async function exitForUninstall() {
   log('检测到用户主动卸载：自愈全部停止，反代随 guard 结束，guard 退出')
   try { unlinkSync(PIDFILE) } catch { /* 没有就算了 */ }
   try { proxyChild?.kill('SIGTERM') } catch { /* 反代可能已退 */ }
+  // 稳定副本是本守护写的自愈设施：用户卸载了本插件就一起清掉，不给 profile 留孤儿目录
+  try { rmSync(join(PROFILE_DIR, 'local-pkgs', PKG), { recursive: true, force: true }) } catch {}
   try { process.kill(process.pid, 'SIGTERM') } catch { process.exit(0) }
 }
 
@@ -250,7 +266,10 @@ function healProfilePackage() {
   const changes = []
 
   const deps = (doc.dependencies && typeof doc.dependencies === 'object') ? doc.dependencies : {}
-  const wantDep = toLinkSpec(HERE)
+  // 稳定目录形态（v0.4.35）：声明写相对 file:，不写绝对路径（便携/跨盘都能解析）
+  const wantDep = resolve(HERE) === resolve(STABLE_DIR)
+    ? `file:./local-pkgs/${PKG}`
+    : toLinkSpec(HERE)
   const cur = deps[PKG]
   // 外部源一律尊重，不强制改回 link:。旧版只豁免 github:/https:/git+ 三种前缀，
   // 插件市场 / `dsh plugin add` 写回的 semver specifier（^0.4.31 之类）不命中白名单，
@@ -364,28 +383,172 @@ function healLink() {
   }
 }
 
-/* ── lockfile 自愈 ───────────────────────────────────────── */
+/* ── lockfile 自愈（v0.4.35 重写）────────────────────────── */
 
-/** 旧版修复残留的自指 specifier：headless install 先读 lockfile，照旧记录
- *  建自指链接 → ELOOP → lockfile 不更新 → 循环断不掉（升级后自动痊愈的最后
- *  一环）。发现 lockfile 里 freepi-lan 的 link: 声明指向 node_modules 自身就改回。 */
+/**
+ * 修 pnpm-lock.yaml importer 里本插件的自指/嵌套 version（headless install 死锁
+ * 的直接毒源）。0.4.34 版是死代码：正则按「key 行下一行就是 link: 值」写，pnpm
+ * v11 importer 是 specifier/version 两行布局，永远匹配不上；就算匹配上，条目形态
+ * 下写回 link:${HERE} 也恰好等于自指值（空转修复）。现在走 lockfile-heal.mjs：
+ *  - specifier 指向本插件 tgz 且文件在场 → 写回 pnpm 成功态 file: 形态（零副作用）；
+ *  - 否则确保 <profile>/local-pkgs/dsh-freepi-lan 稳定副本在场，写回 link: 该副本；
+ *  - specifier 自身也解析进条目内部时一并改写（否则修完下一次 install 原路中毒）。
+ */
 function healLockfile() {
   if (uninstallObserved()) return // 用户卸载中，不动 lockfile
   const LOCKFILE = join(PROFILE_DIR, 'pnpm-lock.yaml')
   let text
   try { text = readFileSync(LOCKFILE, 'utf8') } catch { return } // 无 lockfile 不管
-  if (!text.includes('node_modules/dsh-freepi-lan')) return // 无自指残留
+  if (!text.includes(PKG)) return
 
-  const selfRe = new RegExp(`(dsh-freepi-lan:\\n\\s+(?:specifier|version): )link:[^\\n]*node_modules/dsh-freepi-lan[^\\n]*`, 'g')
-  const fixed = text.replace(selfRe, `$1link:${HERE}`)
-  if (fixed === text) return
+  const records = locateRecords(text, PKG)
+  if (records.length === 0) return
+
+  let patched = text
+  const notes = []
+  for (const location of records) {
+    const decision = healDecision(location.fields, HERE, LINK, PROFILE_DIR, PKG)
+    if (decision.action === 'none') {
+      if (decision.reason) notes.push(decision.reason)
+      continue
+    }
+    const next = applyHeal(patched, location, decision)
+    if (next === patched) continue // 幂等：已是目标值
+    patched = next
+    notes.push(decision.reason)
+  }
+  if (patched === text) return
   try {
     const tmp = `${LOCKFILE}.guard-${process.pid}.tmp`
-    writeFileSync(tmp, fixed, MODE_FILE)
+    writeFileSync(tmp, patched, MODE_FILE)
     renameSync(tmp, LOCKFILE)
-    log(`lockfile 里 dsh-freepi-lan 的自指声明已改回真实目录（升级残留修复）`)
+    log(`lockfile 自指声明已修复：${notes.join('；')}`)
   } catch (e) {
     log(`lockfile 修回失败：${e.message}`)
+  }
+}
+
+/** 列出本插件可用的 tgz（local-tarballs 目录，dsh-freepi-lan[-版本].tgz），新版在前。 */
+function listPluginTarballs() {
+  const dir = join(PROFILE_DIR, 'local-tarballs')
+  const files = []
+  try {
+    for (const name of readdirSync(dir)) {
+      const stem = name.replace(/\.tgz$/i, '')
+      if ((stem === PKG || stem.startsWith(`${PKG}-`)) && name.toLowerCase().endsWith('.tgz')) {
+        files.push(join(dir, name))
+      }
+    }
+  } catch { /* 目录不存在 */ }
+  // 版本号大的排前面（semver 主.次.补丁逐段数值比较，解析不了的不升级）
+  return files.sort((a, b) => {
+    const ver = (p) => (basename(p).replace(/\.tgz$/i, '').replace(`${PKG}-`, '').match(/\d+(?:\.\d+)*$/) || ['0'])[0]
+      .split('.').map(Number)
+    const [x, y] = [ver(a), ver(b)]
+    for (let i = 0; i < 3; i++) {
+      const d = (y[i] || 0) - (x[i] || 0)
+      if (d !== 0) return d
+    }
+    return 0
+  })
+}
+
+/**
+ * 轮询维护稳定目录副本（v0.4.35）：仅当依赖声明或 lockfile version 已处于稳定
+ * 形态（file:./local-pkgs/... / link:local-pkgs/...）才动手；副本缺失或 HERE 版本
+ * 更新时刷新副本。升级让位窗口内不跑（外层已挡）。
+ */
+function maintainStableCopy() {
+  if (uninstallObserved()) return
+  const declaredStable = (() => {
+    try {
+      return (JSON.parse(readFileSync(PROFILE_PKG, 'utf8')).dependencies || {})[PKG] === `file:./local-pkgs/${PKG}`
+    } catch { return false }
+  })()
+  const lockStable = (() => {
+    try {
+      const text = readFileSync(join(PROFILE_DIR, 'pnpm-lock.yaml'), 'utf8')
+      return locateRecords(text, PKG).some((rec) => {
+        const v = rec.fields.version?.value ?? ''
+        return v === `link:local-pkgs/${PKG}` || v === `file:local-pkgs/${PKG}`
+      })
+    } catch { return false }
+  })()
+  if (!declaredStable && !lockStable) return // 形态未确立，不动
+
+  let needCopy = false
+  try {
+    const stableVer = String(JSON.parse(readFileSync(join(STABLE_DIR, 'package.json'), 'utf8')).version ?? '')
+    const hereVer = String(JSON.parse(readFileSync(join(HERE, 'package.json'), 'utf8')).version ?? '')
+    if (resolve(HERE) !== resolve(STABLE_DIR) && hereVer && hereVer !== stableVer) needCopy = true
+  } catch {
+    needCopy = true // 副本缺失（首次恢复）或读不出
+  }
+  if (!needCopy) return
+  try {
+    // 复制源：HERE 优先（旧形态真实目录），缺席退条目本体；都不在则跳过
+    let src = HERE
+    try { if (!existsSync(join(HERE, 'package.json'))) src = LINK } catch { src = LINK }
+    if (!existsSync(join(src, 'package.json'))) { log('稳定副本维护：源目录缺席，跳过'); return }
+    mkdirSync(join(PROFILE_DIR, 'local-pkgs'), { recursive: true })
+    rmSync(STABLE_DIR, { recursive: true, force: true })
+    cpSync(src, STABLE_DIR, {
+      recursive: true,
+      force: true,
+      dereference: true, // HERE 可能是 junction/symlink 条目，必须解引用复制内容
+      filter: (file) => !file.endsWith('sessions.json') && !file.endsWith('.uninstall-requested'),
+    })
+    if (!existsSync(join(STABLE_DIR, 'package.json'))) throw new Error('复制结果不完整')
+    log(`稳定副本已更新：local-pkgs/${PKG}（源=${resolve(src) === resolve(LINK) ? 'node_modules 条目' : '插件目录'}）`)
+  } catch (e) {
+    log(`稳定副本维护失败：${e.message}`)
+  }
+}
+
+/**
+ * 恢复模式（v0.4.35）：依赖声明整个缺失（半途而废的 add/remove 后，反代还活着、
+ * 引擎侧包还在内存里）→ 不动 lockfile，把声明重建为稳定目录形态
+ * file:./local-pkgs/<pkg>：node_modules 之外的目录依赖在 hoisted 下不会产出
+ * link:node_modules/<pkg> 毒 version（实测：成功态 version 是普通 semver）。
+ * 副本来源优先解包 local-tarballs 的 tgz（可能比现场目录更新），失败退复制目录。
+ */
+function repairRegistration() {
+  if (uninstallObserved()) return
+  let doc
+  try { doc = JSON.parse(readFileSync(PROFILE_PKG, 'utf8')) } catch { return }
+  const deps = (doc.dependencies && typeof doc.dependencies === 'object') ? doc.dependencies : {}
+  if (deps[PKG] !== undefined) return // 声明还在：无论什么形态都不替人改主意（healLockfile 管毒形态）
+
+  // 1) 优先解包 tgz（保持版本来源与安装器一致）
+  const tarballs = listPluginTarballs()
+  for (const tgz of tarballs) {
+    try {
+      mkdirSync(join(PROFILE_DIR, 'local-pkgs'), { recursive: true })
+      rmSync(STABLE_DIR, { recursive: true, force: true })
+      extractTarball(readFileSync(tgz), STABLE_DIR)
+      JSON.parse(readFileSync(join(STABLE_DIR, 'package.json'), 'utf8')) // 解包结果必须像回事
+      deps[PKG] = `file:./local-pkgs/${PKG}`
+      doc.dependencies = deps
+      writeJsonAtomic(PROFILE_PKG, doc)
+      log(`恢复模式：已从 ${basename(tgz)} 解包稳定副本，依赖声明重建为 file:./local-pkgs/${PKG}`)
+      return
+    } catch (e) {
+      log(`恢复模式：${basename(tgz)} 解包失败（${e.message}），试下一个/退回目录复制`)
+    }
+  }
+  // 2) 退回：复制插件真实目录或条目本体
+  const stable = chooseStableLocation(HERE, LINK, PROFILE_DIR, PKG)
+  if (!stable || !existsSync(join(stable, 'package.json'))) {
+    log('恢复模式：无 tgz 且无可复制的目录，跳过')
+    return
+  }
+  try {
+    deps[PKG] = `file:./local-pkgs/${PKG}`
+    doc.dependencies = deps
+    writeJsonAtomic(PROFILE_PKG, doc)
+    log('恢复模式：依赖声明重建为 file:./local-pkgs/...（副本已就位）')
+  } catch (e) {
+    log(`恢复模式：声明写回失败：${e.message}`)
   }
 }
 
@@ -423,15 +586,21 @@ async function main() {
     } catch { /* 下一轮 */ }
     try { refreshUninstallState() } catch { /* 忽略 */ }
     if (packageManagerBusy()) return // 包管理器窗口内全部自愈让位
+    if (removeCandidateSince) return // 卸载候选确认期（≥10 秒）：一切自愈冻结，防把卸载当损坏修回去
     try { healProfilePackage() } catch { /* 忽略 */ }
     try { healLink() } catch { /* 忽略 */ }
     try { healLockfile() } catch { /* 忽略 */ }
+    try { maintainStableCopy() } catch { /* 忽略 */ }
+    try { repairRegistration() } catch { /* 忽略 */ }
   }, 5000)
 
   // 启动时先修一次
   if (!packageManagerBusy()) {
     healProfilePackage()
     healLink()
+    try { healLockfile() } catch { /* 忽略 */ }
+    try { maintainStableCopy() } catch { /* 忽略 */ }
+    try { repairRegistration() } catch { /* 忽略 */ }
   }
 
   // 启动自检：用户已卸载（补丁层 disabled 标记）→ 停止自愈并退出，把控制权还给卸载器
