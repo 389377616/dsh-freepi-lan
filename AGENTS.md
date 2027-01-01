@@ -14,6 +14,20 @@
 - 安装目录另有运行态文件 `sessions.json`、`state.json`、`users.json`，只存在于安装副本，不在工作副本里；覆盖/升级时保留它们
 - 沙箱限制：安装目录写入可能需提权（approval），工作区可直接写
 
+## 发版清单（三渠道对齐，缺一即事故；2027-01-01 0.4.35 漏发 npm 的教训后固化）
+
+1. 工作副本改完：`node --check` + 全部测试通过 → **用户明确确认**后才推送
+2. `node E:\Github\dsh\gh-push.mjs <owner/repo> <目录> "<提交信息>" [文件...] [tag名]`
+   （tag 形如 `dsh-freepi-lan_v0.4.x`）
+3. 手动补 `v<版本>` tag + Release + 双 tgz 资产（`dsh-freepi-lan.tgz` latest 直链 +
+   `dsh-freepi-lan-v<版本>.tgz` 定版）：gh-push 不传资产，插件管理器只认 `v*` tag
+   且重装走 Release 资产，缺了就是空壳（v0.4.27 教训）
+4. **npm publish**（2026-12-31 / 2027-01-01 两次教训）：非 scoped 包直接
+   `pnpm publish --no-git-checks`（走用户级 .npmrc token；scoped 包加 `--access public`）。
+   注意 npm registry 匿名 packument 有几分钟 CDN 缓存，验证发布要带认证查询或稍等
+5. 同步桌面安装副本（只覆盖代码/文档，保留 sessions.json / state.json / users.json）
+   并做 SHA256 核对；杀旧 guard 让引擎心跳拉新代码
+
 ## 守护进程与反代
 
 - guard.mjs（detached）+ freepi-proxy.mjs（8788）是 detached 进程，**引擎重启不会重启它们**
